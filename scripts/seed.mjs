@@ -67,8 +67,8 @@ async function runSeed() {
   // 2. Prioridades de Atendimento (Legislação Federal)
   const defaultPriorities = [
     { id: 1, name: 'Normal / Convencional', description: 'Atendimento por ordem de chegada geral', weight: 1, colorHex: '#06B6D4' },
-    { id: 2, name: 'Prioritário (Lei 10.048)', description: 'Idosos 60+, gestantes, lactantes, PCD', weight: 2, colorHex: '#10B981' },
-    { id: 3, name: 'Prioridade Especial (80+)', description: 'Superprioridade garantida pela Lei 13.466/17', weight: 3, colorHex: '#F59E0B' },
+    { id: 2, name: 'Prioritário (Lei 10.048)', description: 'Idosos 60+, gestantes, lactantes, PCD', weight: 2, colorHex: '#F59E0B' },
+    { id: 3, name: 'Prioridade Especial (80+)', description: 'Superprioridade garantida pela Lei 13.466/17', weight: 3, colorHex: '#EF4444' },
   ]
 
   for (const prio of defaultPriorities) {

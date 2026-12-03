@@ -71,7 +71,7 @@ async function runSeed() {
   const priorityList = [
     { name: 'Normal', description: 'Atendimento convencional por ordem de chegada', weight: 1, colorHex: '#06B6D4' },
     { name: 'Prioritário', description: 'Idosos 60+, gestantes, lactantes e pessoas com crianças de colo', weight: 2, colorHex: '#F59E0B' },
-    { name: 'Prioridade Especial (80+ / PCD)', description: 'Idosos acima de 80 anos e pessoas com deficiência grave', weight: 3, colorHex: '#F43F5E' }
+    { name: 'Prioridade Especial (80+ / PCD)', description: 'Idosos acima de 80 anos e pessoas com deficiência grave', weight: 3, colorHex: '#EF4444' }
   ]
 
   for (const p of priorityList) {
