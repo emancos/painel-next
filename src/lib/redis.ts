@@ -2,38 +2,29 @@ import Redis from 'ioredis'
 
 const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379'
 
-// Global singleton to prevent multiple instances during Next.js Hot Reloading
+// Global singleton to prevent multiple connections in both dev and production
 declare global {
   // eslint-disable-next-line no-var
   var __redisClient: Redis | undefined
 }
 
 export function getRedisClient(): Redis {
-  if (process.env.NODE_ENV === 'production') {
-    return new Redis(redisUrl, {
-      maxRetriesPerRequest: null,
-      enableReadyCheck: false,
-    })
-  }
-
   if (!global.__redisClient) {
     global.__redisClient = new Redis(redisUrl, {
       maxRetriesPerRequest: null,
       enableReadyCheck: false,
       lazyConnect: true,
       retryStrategy(times) {
-        // Limit retry frequency in development if redis is not running
-        const delay = Math.min(times * 500, 2000)
+        const delay = Math.min(times * 500, 3000)
         return delay
-      }
+      },
     })
 
     global.__redisClient.on('error', (err) => {
-      // Log warning without crashing during local dev if redis container isn't up
       if (process.env.NODE_ENV === 'development') {
         console.warn('[Redis] Connection warning (running in degraded fallback mode):', err.message)
       } else {
-        console.error('[Redis] Connection error:', err)
+        console.error('[Redis] Connection error:', err.message)
       }
     })
   }
@@ -75,7 +66,7 @@ export interface PanelEvent<T = unknown> {
 }
 
 /**
- * Publica um evento em tempo real para o canal da unidade informada.
+ * Publica evento no canal público do Painel de TV (apenas dados minimizados/LGPD).
  */
 export async function publishPanelEvent<T>(unitId: string, event: PanelEvent<T>): Promise<void> {
   try {
@@ -84,5 +75,18 @@ export async function publishPanelEvent<T>(unitId: string, event: PanelEvent<T>)
     await client.publish(channel, JSON.stringify(event))
   } catch (error) {
     console.error(`[Redis] Erro ao publicar no canal unit:${unitId}:panel:`, error)
+  }
+}
+
+/**
+ * Publica evento no canal restrito dos operadores autenticados (Atendimento/Admin).
+ */
+export async function publishAttendantEvent<T>(unitId: string, event: PanelEvent<T>): Promise<void> {
+  try {
+    const client = getRedisClient()
+    const channel = `unit:${unitId}:attendants`
+    await client.publish(channel, JSON.stringify(event))
+  } catch (error) {
+    console.error(`[Redis] Erro ao publicar no canal unit:${unitId}:attendants:`, error)
   }
 }
