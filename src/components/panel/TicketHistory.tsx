@@ -2,6 +2,7 @@
 
 import { motion, AnimatePresence } from 'framer-motion'
 import { History, MapPin, Sparkles } from 'lucide-react'
+import { getPriorityTier, PRIORITY_HEX } from '@/lib/priorityColors'
 
 export interface HistoryTicketItem {
   id: string
@@ -51,29 +52,35 @@ function parseLocation(item: HistoryTicketItem): { place: string; cascade: strin
   return { place, cascade }
 }
 
-function getPriorityTheme(priorityName: string) {
-  const p = (priorityName || '').toLowerCase()
-  if (p.includes('especial') || p.includes('pcd') || p.includes('80') || p.includes('autista')) {
+function getPriorityTheme(priorityName: string, priorityColor?: string) {
+  const tier = getPriorityTier(priorityName, undefined, priorityColor)
+  if (tier === 'urgent') {
     return {
-      border: 'border-l-purple-500',
-      badgeBg: 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300 dark:border-purple-500/40',
-      glow: 'shadow-[0_0_15px_rgba(139,92,246,0.15)]',
-      color: '#8b5cf6',
+      border: 'border-l-red-500',
+      badgeBg: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300 dark:border-red-500/40',
+      glow: 'shadow-[0_0_15px_rgba(239,68,68,0.18)]',
+      prefixTextLight: 'text-red-600',
+      prefixTextDark: 'text-red-400',
+      color: PRIORITY_HEX.urgent,
     }
   }
-  if (p.includes('priorit') || p.includes('pref') || p.includes('60') || p.includes('gestan')) {
+  if (tier === 'priority') {
     return {
       border: 'border-l-amber-500',
       badgeBg: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-500/40',
-      glow: 'shadow-[0_0_15px_rgba(245,158,11,0.15)]',
-      color: '#f59e0b',
+      glow: 'shadow-[0_0_15px_rgba(245,158,11,0.18)]',
+      prefixTextLight: 'text-amber-600',
+      prefixTextDark: 'text-amber-400',
+      color: PRIORITY_HEX.priority,
     }
   }
   return {
     border: 'border-l-cyan-500',
     badgeBg: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300 dark:border-cyan-500/40',
     glow: 'shadow-[0_0_15px_rgba(6,182,212,0.15)]',
-    color: '#06b6d4',
+    prefixTextLight: 'text-cyan-600',
+    prefixTextDark: 'text-cyan-400',
+    color: priorityColor || PRIORITY_HEX.normal,
   }
 }
 
@@ -120,7 +127,7 @@ export function TicketHistory({
               </div>
             ) : (
               history.map((item, index) => {
-                const pTheme = getPriorityTheme(item.priorityName)
+                const pTheme = getPriorityTheme(item.priorityName, item.priorityColor)
                 const { place, cascade } = parseLocation(item)
                 return (
                   <motion.div
@@ -156,7 +163,7 @@ export function TicketHistory({
                         </span>
                         <span
                           className="w-2.5 h-2.5 rounded-full shadow-xs ring-2 ring-white/20 shrink-0"
-                          style={{ backgroundColor: item.priorityColor || pTheme.color }}
+                          style={{ backgroundColor: pTheme.color }}
                           title={item.priorityName}
                         />
                       </div>
@@ -191,6 +198,9 @@ export function TicketHistory({
 
   if (isCompact) {
     const previousTicket = history[0]
+    const previousTheme = previousTicket
+      ? getPriorityTheme(previousTicket.priorityName, previousTicket.priorityColor)
+      : null
     const olderHistory = history.slice(1, 8)
 
     return (
@@ -221,7 +231,7 @@ export function TicketHistory({
               <div className="flex items-center space-x-2">
                 <span
                   className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-xs"
-                  style={{ backgroundColor: previousTicket.priorityColor || '#06B6D4' }}
+                  style={{ backgroundColor: previousTheme?.color || PRIORITY_HEX.normal }}
                 >
                   {previousTicket.priorityName}
                 </span>
@@ -255,7 +265,13 @@ export function TicketHistory({
                     : 'text-white drop-shadow-[0_4px_25px_rgba(0,0,0,0.8)]'
                 }`}
               >
-                <span className={isLight ? 'text-cyan-600' : 'text-cyan-400'}>
+                <span
+                  className={
+                    isLight
+                      ? previousTheme?.prefixTextLight || 'text-cyan-600'
+                      : previousTheme?.prefixTextDark || 'text-cyan-400'
+                  }
+                >
                   {previousTicket.formattedTicket.slice(0, 1)}
                 </span>
                 <span>{previousTicket.formattedTicket.slice(1)}</span>
@@ -359,7 +375,7 @@ export function TicketHistory({
               </div>
             ) : (
               olderHistory.map((item) => {
-                const pTheme = getPriorityTheme(item.priorityName)
+                const pTheme = getPriorityTheme(item.priorityName, item.priorityColor)
                 const { place, cascade } = parseLocation(item)
                 return (
                   <div
@@ -381,7 +397,7 @@ export function TicketHistory({
                         </span>
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: item.priorityColor || pTheme.color }}
+                          style={{ backgroundColor: pTheme.color }}
                           title={item.priorityName}
                         />
                       </div>
@@ -470,7 +486,7 @@ export function TicketHistory({
             </div>
           ) : (
             history.map((item, index) => {
-              const pTheme = getPriorityTheme(item.priorityName)
+              const pTheme = getPriorityTheme(item.priorityName, item.priorityColor)
               const { place, cascade } = parseLocation(item)
               return (
                 <motion.div
@@ -498,7 +514,7 @@ export function TicketHistory({
                       </span>
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs"
-                        style={{ backgroundColor: item.priorityColor || pTheme.color }}
+                        style={{ backgroundColor: pTheme.color }}
                         title={item.priorityName}
                       />
                     </div>

@@ -2,6 +2,7 @@
 
 import { motion, AnimatePresence } from 'framer-motion'
 import { User, MapPin, Tag, Sparkles, Building2, DoorOpen } from 'lucide-react'
+import { getPriorityTier } from '@/lib/priorityColors'
 
 export interface FeaturedTicketData {
   id: string
@@ -152,9 +153,9 @@ export function FeaturedTicket({
     )
   }
 
-  const pLower = ticket.priorityName.toLowerCase()
-  const isSpecial = pLower.includes('especial') || pLower.includes('pcd') || pLower.includes('80') || pLower.includes('autista')
-  const isPriority = !isSpecial && (pLower.includes('priorit') || pLower.includes('pref') || pLower.includes('60') || pLower.includes('gestan'))
+  const priorityTier = getPriorityTier(ticket.priorityName, undefined, ticket.priorityColor)
+  const isUrgent = priorityTier === 'urgent'
+  const isPriority = priorityTier === 'priority'
 
   // Classes do container de acordo com o tema e status
   const getContainerClasses = () => {
@@ -162,11 +163,11 @@ export function FeaturedTicket({
       if (isFlashing) {
         return 'border-4 border-emerald-500 bg-gradient-to-br from-white via-emerald-50 to-emerald-100/60 shadow-[0_0_70px_rgba(16,185,129,0.45)] ring-4 ring-emerald-400/30'
       }
-      if (isSpecial) {
-        return 'border-2 border-purple-300 bg-gradient-to-br from-white via-purple-50/40 to-indigo-50/30 shadow-[0_20px_50px_rgba(139,92,246,0.14)]'
+      if (isUrgent) {
+        return 'border-2 border-red-400 bg-gradient-to-br from-white via-red-50/50 to-rose-50/40 shadow-[0_20px_50px_rgba(239,68,68,0.16)]'
       }
       if (isPriority) {
-        return 'border-2 border-amber-300 bg-gradient-to-br from-white via-amber-50/40 to-orange-50/30 shadow-[0_20px_50px_rgba(245,158,11,0.14)]'
+        return 'border-2 border-amber-400 bg-gradient-to-br from-white via-amber-50/50 to-yellow-50/40 shadow-[0_20px_50px_rgba(245,158,11,0.16)]'
       }
       return 'border-2 border-slate-200/90 bg-gradient-to-br from-white via-sky-50/20 to-slate-50/80 shadow-[0_20px_50px_rgba(0,0,0,0.08)]'
     }
@@ -175,27 +176,33 @@ export function FeaturedTicket({
     if (isFlashing) {
       return 'border-4 border-emerald-400 bg-gradient-to-br from-[#0c1f18] to-[#090D16] shadow-[0_0_80px_rgba(52,211,153,0.5)] ring-4 ring-emerald-400/40'
     }
-    if (isSpecial) {
-      return 'border-2 border-purple-500/50 bg-gradient-to-br from-[#120f29] via-[#0d1024] to-[#090D16] shadow-[0_0_60px_rgba(139,92,246,0.25)]'
+    if (isUrgent) {
+      return 'border-2 border-red-500/60 bg-gradient-to-br from-[#2a0c12] via-[#1a0d16] to-[#090D16] shadow-[0_0_60px_rgba(239,68,68,0.28)]'
     }
     if (isPriority) {
-      return 'border-2 border-amber-500/50 bg-gradient-to-br from-[#1f160a] via-[#14121a] to-[#090D16] shadow-[0_0_60px_rgba(245,158,11,0.25)]'
+      return 'border-2 border-amber-500/60 bg-gradient-to-br from-[#1f160a] via-[#14121a] to-[#090D16] shadow-[0_0_60px_rgba(245,158,11,0.28)]'
     }
     return 'border-2 border-cyan-500/40 bg-gradient-to-br from-[#0b172a] via-[#0c1322] to-[#090D16] shadow-[0_0_60px_rgba(6,182,212,0.25)]'
   }
 
   // Cores de destaque
-  const accentGradient = isSpecial
-    ? 'from-purple-500 to-indigo-600'
+  const accentGradient = isUrgent
+    ? 'from-red-600 to-rose-600'
     : isPriority
-    ? 'from-amber-500 to-orange-500'
+    ? 'from-amber-500 to-yellow-500'
     : 'from-cyan-500 to-blue-600'
 
-  const accentText = isSpecial
-    ? isLight ? 'text-purple-600' : 'text-purple-400'
+  const accentText = isUrgent
+    ? isLight ? 'text-red-600' : 'text-red-400'
     : isPriority
     ? isLight ? 'text-amber-600' : 'text-amber-400'
     : isLight ? 'text-cyan-600' : 'text-cyan-400'
+
+  const accentDot = isUrgent
+    ? isLight ? 'bg-red-600' : 'bg-red-400'
+    : isPriority
+    ? isLight ? 'bg-amber-600' : 'bg-amber-400'
+    : isLight ? 'bg-cyan-600' : 'bg-cyan-400'
 
   const isWidescreen = variant === 'widescreen'
   const isCompact = variant === 'compact'
@@ -218,8 +225,8 @@ export function FeaturedTicket({
             className={`w-[560px] h-[340px] rounded-full blur-3xl transition-all duration-700 ${
               isFlashing
                 ? 'bg-emerald-500/35 scale-125 animate-pulse'
-                : isSpecial
-                ? isLight ? 'bg-purple-500/18' : 'bg-purple-500/30'
+                : isUrgent
+                ? isLight ? 'bg-red-500/18' : 'bg-red-500/30'
                 : isPriority
                 ? isLight ? 'bg-amber-500/18' : 'bg-amber-500/30'
                 : isLight ? 'bg-cyan-500/18' : 'bg-cyan-500/30'
@@ -266,7 +273,7 @@ export function FeaturedTicket({
         {/* Miolo Central: Número Gigante da Senha com Aura */}
         <div className={`text-center z-10 ${isWidescreen || isCompact ? 'my-2 sm:my-3 lg:my-4' : 'my-3 sm:my-4 lg:my-6'}`}>
           <div className="inline-flex items-center space-x-2 mb-1.5 sm:mb-2 px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full text-[11px] sm:text-xs md:text-sm font-black tracking-widest uppercase border border-current opacity-75">
-            <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full animate-ping ${isLight ? 'bg-cyan-600' : 'bg-cyan-400'}`} />
+            <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full animate-ping ${accentDot}`} />
             <span className={accentText}>Senha Chamada</span>
           </div>
 
