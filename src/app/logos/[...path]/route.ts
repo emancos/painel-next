@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { readFile } from 'fs/promises'
-import { existsSync } from 'fs'
+import { readFile, stat } from 'fs/promises'
 import path from 'path'
 
 export const dynamic = 'force-dynamic'
@@ -10,15 +9,12 @@ const MIME_TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
   '.gif': 'image/gif',
   '.ico': 'image/x-icon',
 }
 
 /**
  * Rota dinâmica para servir logos e brasões armazenados na pasta public/logos.
- * Essencial para o Next.js em modo standalone (Docker em produção), onde arquivos
- * criados em tempo de execução após o build retornariam 404 pelo roteador estático padrão.
  */
 export async function GET(
   _request: NextRequest,
@@ -35,24 +31,37 @@ export async function GET(
     const logosDir = path.resolve(process.cwd(), 'public', 'logos')
     const requestedPath = path.resolve(logosDir, ...pathSegments)
 
-    // Proteção rigorosa contra Directory Traversal (../)
-    if (!requestedPath.startsWith(logosDir)) {
+    // Proteção rigorosa contra Directory Traversal e bypass de prefixo de diretório irmão
+    if (!requestedPath.startsWith(logosDir + path.sep)) {
       return new NextResponse('Acesso proibido', { status: 403 })
     }
 
-    if (!existsSync(requestedPath)) {
+    let fileStats
+    try {
+      fileStats = await stat(requestedPath)
+    } catch {
       return new NextResponse('Logo não encontrado', { status: 404 })
     }
 
-    const fileBuffer = await readFile(requestedPath)
+    if (!fileStats.isFile()) {
+      return new NextResponse('Logo não encontrado', { status: 404 })
+    }
+
     const ext = path.extname(requestedPath).toLowerCase()
-    const contentType = MIME_TYPES[ext] || 'application/octet-stream'
+    const contentType = MIME_TYPES[ext]
+    if (!contentType) {
+      return new NextResponse('Formato de arquivo não permitido', { status: 403 })
+    }
+
+    const fileBuffer = await readFile(requestedPath)
 
     return new NextResponse(fileBuffer, {
       status: 200,
       headers: {
         'Content-Type': contentType,
         'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
       },
     })
   } catch (error) {

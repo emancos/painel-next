@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { writeFile, mkdir, unlink } from 'fs/promises'
 import path from 'path'
+import crypto from 'crypto'
 import { getCurrentUser, updateUserSession } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { users } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
+import { detectSafeImageFormat } from '@/lib/imageValidation'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,16 +28,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Nenhum arquivo enviado.' }, { status: 400 })
     }
 
-    // 2. Validação de formato (PNG, JPEG, JPG, WEBP, SVG)
-    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/svg+xml']
-    if (!allowedTypes.includes(file.type)) {
-      return NextResponse.json(
-        { error: 'Formato inválido. Envie uma imagem nos formatos PNG, JPEG, WEBP ou SVG.' },
-        { status: 400 }
-      )
-    }
-
-    // 3. Limite de tamanho: máximo 5MB
+    // 2. Limite de tamanho: máximo 5MB
     if (file.size > 5 * 1024 * 1024) {
       return NextResponse.json(
         { error: 'O tamanho da imagem não deve ultrapassar 5MB.' },
@@ -46,11 +39,20 @@ export async function POST(req: NextRequest) {
     const bytes = await file.arrayBuffer()
     const buffer = Buffer.from(bytes)
 
+    // 3. Validação estrita por magic bytes (apenas PNG, JPEG e WEBP — bloqueia SVG e arquivos ativos)
+    const detected = detectSafeImageFormat(buffer)
+    if (!detected) {
+      return NextResponse.json(
+        { error: 'Formato inválido ou não permitido. Envie uma imagem válida nos formatos PNG, JPEG ou WEBP.' },
+        { status: 400 }
+      )
+    }
+
     // 4. Diretório public/avatars
-    const avatarsDir = path.join(process.cwd(), 'public', 'avatars')
+    const avatarsDir = path.resolve(process.cwd(), 'public', 'avatars')
     await mkdir(avatarsDir, { recursive: true })
 
-    // 5. Busca usuário atual para remover avatar antigo caso exista no disco
+    // 5. Remove avatar anterior de forma segura (com path.basename e verificação de containment)
     const [existingDbUser] = await db
       .select({ avatarUrl: users.avatarUrl })
       .from(users)
@@ -58,19 +60,25 @@ export async function POST(req: NextRequest) {
       .limit(1)
 
     if (existingDbUser?.avatarUrl && existingDbUser.avatarUrl.startsWith('/avatars/')) {
-      const oldFileName = existingDbUser.avatarUrl.replace('/avatars/', '')
-      const oldFilePath = path.join(avatarsDir, oldFileName)
-      try {
-        await unlink(oldFilePath)
-      } catch {
-        // Ignora caso arquivo anterior não exista
+      const oldFileName = path.basename(existingDbUser.avatarUrl)
+      const oldFilePath = path.resolve(avatarsDir, oldFileName)
+      if (oldFilePath.startsWith(avatarsDir + path.sep)) {
+        try {
+          await unlink(oldFilePath)
+        } catch {
+          // Ignora caso arquivo anterior não exista
+        }
       }
     }
 
-    // 6. Nome único do arquivo baseado no ID do usuário e timestamp
-    const extension = path.extname(file.name) || '.png'
-    const fileName = `avatar_${sessionUser.id}_${Date.now()}${extension}`
-    const filePath = path.join(avatarsDir, fileName)
+    // 6. Nome único do arquivo usando extensão derivada dos magic bytes
+    const randomSuffix = crypto.randomBytes(6).toString('hex')
+    const fileName = `avatar_${sessionUser.id}_${Date.now()}_${randomSuffix}${detected.extension}`
+    const filePath = path.resolve(avatarsDir, fileName)
+
+    if (!filePath.startsWith(avatarsDir + path.sep)) {
+      return NextResponse.json({ error: 'Caminho de destino inválido.' }, { status: 400 })
+    }
 
     await writeFile(filePath, buffer)
 

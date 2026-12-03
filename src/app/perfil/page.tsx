@@ -414,7 +414,7 @@ export default function UserProfilePage() {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/jpg,image/webp,image/svg+xml"
+                  accept="image/png,image/jpeg,image/jpg,image/webp"
                   onChange={handleAvatarFileSelect}
                   className="hidden"
                 />
@@ -466,7 +466,7 @@ export default function UserProfilePage() {
                   <code className="text-cyan-600 dark:text-cyan-300 font-mono font-bold bg-white/40 dark:bg-slate-900 px-1 py-0.5 rounded">
                     public/avatars
                   </code>
-                  . Formatos aceitos: PNG, JPG, WEBP e SVG (máx. 5MB).
+                  . Formatos aceitos: PNG, JPG e WEBP (máx. 5MB).
                 </p>
               </div>
             </div>

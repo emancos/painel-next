@@ -1093,7 +1093,7 @@ export default function AdminPage() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp"
                     onChange={handleLogoFileUpload}
                     className="hidden"
                     id="logo-file-input"
