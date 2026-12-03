@@ -101,13 +101,13 @@ async function runSeed() {
     }).onConflictDoNothing()
   }
 
-  // 7. Cria Usuário Administrador Padrão e Atendente de Teste
-  const adminPasswordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD || 'rakell17', 10)
-  const attendantPasswordHash = await bcrypt.hash('atendente123', 10)
+  // 7. Cria Usuário Administrador Padrão e Operadores de Teste (somente desenvolvimento)
+  const adminPasswordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD || 'Admin@2026!', 10)
+  const attendantPasswordHash = await bcrypt.hash(process.env.ATTENDANT_PASSWORD || 'Atendente@2026!', 10)
 
   await db.insert(users).values({
     name: 'Administrador do Sistema',
-    email: process.env.EMAIL_ADDRESS || 'emmanuelcdasilva@gmail.com',
+    email: process.env.EMAIL_ADDRESS || 'admin@painelnext.local',
     passwordHash: adminPasswordHash,
     role: 'ADMIN',
     active: true
@@ -121,7 +121,7 @@ async function runSeed() {
     active: true
   }).onConflictDoNothing()
 
-  const triagePasswordHash = await bcrypt.hash('triagem123', 10)
+  const triagePasswordHash = await bcrypt.hash(process.env.TRIAGE_PASSWORD || 'Triagem@2026!', 10)
   await db.insert(users).values({
     name: 'Operador de Triagem',
     email: 'triagem@painelnext.com',

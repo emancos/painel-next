@@ -13,6 +13,7 @@
     "db:push": "drizzle-kit push",
     "db:seed": "tsx src/lib/db/seed.ts",
     "db:seed:prod": "node scripts/seed.mjs",
+    "db:anonymize:lgpd": "node scripts/anonymize-lgpd.mjs",
     "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
