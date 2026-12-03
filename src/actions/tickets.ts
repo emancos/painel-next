@@ -3,9 +3,114 @@
 import { eq, and, desc, asc, inArray, sql, lte, gte, lt, or, isNull, isNotNull } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { tickets, dailyCounters, services, priorities, locations, ticketsHistory, units, users, rooms, floors } from '@/lib/db/schema'
-import { publishPanelEvent } from '@/lib/redis'
-import { buildTicketAnnouncement, formatLocationCascade } from '@/lib/speech-normalizer'
+import { publishPanelEvent, publishAttendantEvent } from '@/lib/redis'
+import { buildTicketAnnouncement, formatLocationCascade, naturalizeCustomerName } from '@/lib/speech-normalizer'
 import { getOperationalDate, getOperationalCycleStart } from '@/lib/operational-cycle'
+import { requireAuth } from '@/lib/auth'
+
+/**
+ * Formata o nome do cidadão para exibição pública (Painel de TV / SSE),
+ * respeitando as políticas de privacidade/LGPD da unidade.
+ */
+function formatPublicCustomerName(customerName?: string | null, speechConfig?: any): string | null {
+  if (!customerName || !customerName.trim()) return null
+  if (speechConfig?.includeCustomerName === false) return null
+  if (speechConfig?.lgpdMode === true) {
+    return naturalizeCustomerName(customerName, true) || null
+  }
+  return customerName.trim()
+}
+
+/**
+ * Constrói um DTO minimizado e seguro para transmissão pública ao Painel de TV,
+ * omitindo customerDoc (CPF/documento), userId e metadados internos.
+ */
+function buildPublicPanelTicketPayload(params: {
+  ticket: {
+    id: string
+    unitId: string
+    serviceId: string
+    formattedTicket: string
+    ticketPrefix: string
+    ticketNumber: number
+    customerName?: string | null
+    calledAt?: Date | string | null
+  }
+  serviceName: string
+  priorityName: string
+  priorityColor: string
+  locationName: string
+  locationPlace: string
+  locationShort: string
+  floorName?: string | null
+  roomName?: string | null
+  roomNumber?: string | null
+  speechConfig?: any
+}) {
+  return {
+    id: params.ticket.id,
+    unitId: params.ticket.unitId,
+    serviceId: params.ticket.serviceId,
+    formattedTicket: params.ticket.formattedTicket,
+    ticketPrefix: params.ticket.ticketPrefix,
+    ticketNumber: params.ticket.ticketNumber,
+    customerName: formatPublicCustomerName(params.ticket.customerName, params.speechConfig),
+    serviceName: params.serviceName,
+    priorityName: params.priorityName,
+    priorityColor: params.priorityColor,
+    locationName: params.locationName,
+    locationPlace: params.locationPlace,
+    locationShort: params.locationShort,
+    floorName: params.floorName || null,
+    roomName: params.roomName || null,
+    roomNumber: params.roomNumber || null,
+    calledAt: params.ticket.calledAt || null,
+  }
+}
+
+/**
+ * Retorna apenas os dados públicos de identidade visual da unidade (usado em / e /login).
+ * Não expõe nomes de operadores, guichês, IDs de usuários ou metadados internos.
+ */
+export async function getPublicUnitBranding(unitId?: string) {
+  let unit
+  if (unitId) {
+    const [u] = await db
+      .select({
+        id: units.id,
+        name: units.name,
+        subtitle: units.subtitle,
+        logoUrl: units.logoUrl,
+      })
+      .from(units)
+      .where(eq(units.id, unitId))
+      .limit(1)
+    unit = u
+  } else {
+    const [u] = await db
+      .select({
+        id: units.id,
+        name: units.name,
+        subtitle: units.subtitle,
+        logoUrl: units.logoUrl,
+      })
+      .from(units)
+      .limit(1)
+    unit = u
+  }
+
+  if (!unit) return null
+
+  const [waitingTickets] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(tickets)
+    .where(and(eq(tickets.unitId, unit.id), eq(tickets.status, 'ISSUED')))
+
+  return {
+    unit,
+    waitingCount: waitingTickets?.count || 0,
+  }
+}
 
 export interface IssueTicketInput {
   unitId: string
@@ -19,6 +124,7 @@ export interface IssueTicketInput {
  * Obtém a unidade padrão ou especificada, juntamente com serviços, prioridades, locais, andares e salas.
  */
 export async function getUnitData(unitId?: string) {
+  await requireAuth(['ADMIN', 'ATTENDANT', 'TRIAGE'])
   let unit
   if (unitId) {
     const [u] = await db.select().from(units).where(eq(units.id, unitId)).limit(1)
@@ -130,6 +236,7 @@ export async function getUnitData(unitId?: string) {
  * Emite uma nova senha para a fila com incremento atômico de número diário.
  */
 export async function issueTicket(input: IssueTicketInput) {
+  await requireAuth(['ADMIN', 'ATTENDANT', 'TRIAGE'])
   // 0. Obter configurações de reset automático de horário e timezone da unidade
   const [unitRecord] = await db
     .select({ metadata: units.metadata, timezone: units.timezone })
@@ -264,8 +371,8 @@ export async function issueTicket(input: IssueTicketInput) {
     serviceRoomNumber = roomRecord?.number || null
   }
 
-  // 5. Notifica atendentes e painéis em tempo real
-  await publishPanelEvent(input.unitId, {
+  // 5. Notifica atendentes autenticados em tempo real (nunca publica PII de emissão no canal público da TV)
+  await publishAttendantEvent(input.unitId, {
     type: 'TICKET_ISSUED',
     timestamp: new Date().toISOString(),
     payload: {
@@ -500,6 +607,9 @@ export async function callNextTicket(params: {
   serviceIds?: string[]
   orderMode?: 'PRIORITY' | 'INTERLEAVED'
 }) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT'])
+  const effectiveUserId = sessionUser.id
+
   // 0. Garante que não há atendimento em andamento ou chamado neste guichê/posto
   const [existingActive] = await db
     .select({
@@ -535,7 +645,7 @@ export async function callNextTicket(params: {
   const eligibleData = await getAttendantEligibleServices({
     unitId: params.unitId,
     locationId: params.locationId,
-    userId: params.userId,
+    userId: effectiveUserId,
   })
   const eligibleServiceIds = eligibleData.eligibleServices.map((s) => s.id)
 
@@ -681,7 +791,7 @@ export async function callNextTicket(params: {
     .set({
       status: 'CALLED',
       locationId: params.locationId,
-      userId: params.userId || null,
+      userId: effectiveUserId,
       calledAt,
       metadata: sql`jsonb_set(COALESCE(${tickets.metadata}, '{}'::jsonb), '{broadcastStatus}', '"WAITING"'::jsonb)`,
     })
@@ -698,7 +808,7 @@ export async function callNextTicket(params: {
     locationFloorName: location?.floorName,
     serviceRoomId: nextItem?.service?.roomId,
     serviceUserId: nextItem?.service?.userId,
-    callingUserId: params.userId,
+    callingUserId: effectiveUserId,
     unitId: params.unitId,
   })
 
@@ -733,33 +843,56 @@ export async function callNextTicket(params: {
     mesa: `${location?.name} ${location?.number}`,
     andar: effectiveLocation.floorName,
     sala: locCascade.roomFormatted || effectiveLocation.roomName,
-    textoVoz: speech.plainText,
   })
 
-  const payload = {
+  const publicTicket = buildPublicPanelTicketPayload({
+    ticket: updatedTicket,
+    serviceName: nextItem.service.name,
+    priorityName: nextItem.priority.name,
+    priorityColor: nextItem.priority.colorHex,
+    locationName: locCascade.formatted,
+    locationPlace: locCascade.place,
+    locationShort: locCascade.short,
+    floorName: effectiveLocation.floorName,
+    roomName: locCascade.roomFormatted || effectiveLocation.roomName,
+    roomNumber: effectiveLocation.roomNumber,
+    speechConfig,
+  })
+
+  const publicPayload = {
+    ticket: publicTicket,
+    speech,
+  }
+
+  // 5. Notificar Painel de TV (dados minimizados/LGPD) e Atendentes autenticados via Redis SSE
+  await Promise.all([
+    publishPanelEvent(params.unitId, {
+      type: 'TICKET_CALLED',
+      timestamp: calledAt.toISOString(),
+      payload: publicPayload,
+    }),
+    publishAttendantEvent(params.unitId, {
+      type: 'TICKET_CALLED',
+      timestamp: calledAt.toISOString(),
+      payload: {
+        ticketId: updatedTicket.id,
+        formattedTicket: updatedTicket.formattedTicket,
+        serviceId: updatedTicket.serviceId,
+      },
+    }),
+  ])
+
+  const attendantPayload = {
     ticket: {
-      ...updatedTicket,
-      serviceName: nextItem.service.name,
-      priorityName: nextItem.priority.name,
-      priorityColor: nextItem.priority.colorHex,
-      locationName: locCascade.formatted,
-      locationPlace: locCascade.place,
-      locationShort: locCascade.short,
-      floorName: effectiveLocation.floorName,
-      roomName: locCascade.roomFormatted || effectiveLocation.roomName,
-      roomNumber: effectiveLocation.roomNumber,
+      ...publicTicket,
+      customerName: updatedTicket.customerName,
+      status: updatedTicket.status,
+      metadata: updatedTicket.metadata,
     },
     speech,
   }
 
-  // 5. Notificar clientes conectados via Redis SSE
-  await publishPanelEvent(params.unitId, {
-    type: 'TICKET_CALLED',
-    timestamp: calledAt.toISOString(),
-    payload,
-  })
-
-  return { success: true, data: payload }
+  return { success: true, data: attendantPayload }
 }
 
 /**
@@ -771,6 +904,9 @@ export async function callSpecificTicket(params: {
   locationId: string
   userId?: string
 }) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT'])
+  const effectiveUserId = sessionUser.id
+
   // 0. Garante que não há atendimento em andamento ou chamado neste guichê/posto
   const [existingActive] = await db
     .select({
@@ -818,7 +954,7 @@ export async function callSpecificTicket(params: {
   }
 
   // Validação: se o serviço for restrito a um atendente específico, apenas ele pode chamar
-  if (targetItem.service.userId && targetItem.service.userId !== params.userId) {
+  if (targetItem.service.userId && targetItem.service.userId !== effectiveUserId) {
     return {
       success: false,
       message: 'Esta senha pertence a um serviço exclusivo de outro atendente e só pode ser chamada por ele.',
@@ -848,7 +984,7 @@ export async function callSpecificTicket(params: {
     .set({
       status: 'CALLED',
       locationId: params.locationId,
-      userId: params.userId || null,
+      userId: effectiveUserId,
       calledAt,
       metadata: sql`jsonb_set(COALESCE(${tickets.metadata}, '{}'::jsonb), '{broadcastStatus}', '"WAITING"'::jsonb)`,
     })
@@ -871,7 +1007,7 @@ export async function callSpecificTicket(params: {
     locationFloorName: location?.floorName,
     serviceRoomId: targetItem?.service?.roomId,
     serviceUserId: targetItem?.service?.userId,
-    callingUserId: params.userId,
+    callingUserId: effectiveUserId,
     unitId: params.unitId,
   })
 
@@ -906,38 +1042,63 @@ export async function callSpecificTicket(params: {
     mesa: `${location?.name} ${location?.number}`,
     andar: effectiveLocation.floorName,
     sala: locCascade.roomFormatted || effectiveLocation.roomName,
-    textoVoz: speech.plainText,
   })
 
-  const payload = {
+  const publicTicket = buildPublicPanelTicketPayload({
+    ticket: updatedTicket,
+    serviceName: targetItem.service.name,
+    priorityName: targetItem.priority.name,
+    priorityColor: targetItem.priority.colorHex,
+    locationName: locCascade.formatted,
+    locationPlace: locCascade.place,
+    locationShort: locCascade.short,
+    floorName: effectiveLocation.floorName,
+    roomName: locCascade.roomFormatted || effectiveLocation.roomName,
+    roomNumber: effectiveLocation.roomNumber,
+    speechConfig,
+  })
+
+  const publicPayload = {
+    ticket: publicTicket,
+    speech,
+  }
+
+  await Promise.all([
+    publishPanelEvent(params.unitId, {
+      type: 'TICKET_CALLED',
+      timestamp: calledAt.toISOString(),
+      payload: publicPayload,
+    }),
+    publishAttendantEvent(params.unitId, {
+      type: 'TICKET_CALLED',
+      timestamp: calledAt.toISOString(),
+      payload: {
+        ticketId: updatedTicket.id,
+        formattedTicket: updatedTicket.formattedTicket,
+        serviceId: updatedTicket.serviceId,
+      },
+    }),
+  ])
+
+  const attendantPayload = {
     ticket: {
-      ...updatedTicket,
-      serviceName: targetItem.service.name,
-      priorityName: targetItem.priority.name,
-      priorityColor: targetItem.priority.colorHex,
-      locationName: locCascade.formatted,
-      locationPlace: locCascade.place,
-      locationShort: locCascade.short,
-      floorName: effectiveLocation.floorName,
-      roomName: locCascade.roomFormatted || effectiveLocation.roomName,
-      roomNumber: effectiveLocation.roomNumber,
+      ...publicTicket,
+      customerName: updatedTicket.customerName,
+      status: updatedTicket.status,
+      metadata: updatedTicket.metadata,
     },
     speech,
   }
 
-  await publishPanelEvent(params.unitId, {
-    type: 'TICKET_CALLED',
-    timestamp: calledAt.toISOString(),
-    payload,
-  })
-
-  return { success: true, data: payload }
+  return { success: true, data: attendantPayload }
 }
 
 /**
  * Rechamar a mesma senha no painel da TV e executar a voz novamente.
  */
 export async function recallTicket(ticketId: string, unitId: string) {
+  await requireAuth(['ADMIN', 'ATTENDANT'])
+
   const [item] = await db
     .select({
       ticket: tickets,
@@ -954,7 +1115,7 @@ export async function recallTicket(ticketId: string, unitId: string) {
     .leftJoin(locations, eq(tickets.locationId, locations.id))
     .leftJoin(rooms, eq(locations.roomId, rooms.id))
     .leftJoin(floors, eq(rooms.floorId, floors.id))
-    .where(eq(tickets.id, ticketId))
+    .where(and(eq(tickets.id, ticketId), eq(tickets.unitId, unitId)))
     .limit(1)
 
   if (!item) return { success: false, message: 'Senha não encontrada.' }
@@ -1009,22 +1170,24 @@ export async function recallTicket(ticketId: string, unitId: string) {
     mesa: `${item.location?.name} ${item.location?.number}`,
     andar: effectiveLocation.floorName,
     sala: locCascade.roomFormatted || effectiveLocation.roomName,
-    textoVoz: speech.plainText,
   })
 
-  const payload = {
-    ticket: {
-      ...item.ticket,
-      serviceName: item.service.name,
-      priorityName: item.priority.name,
-      priorityColor: item.priority.colorHex,
-      locationName: locCascade.formatted,
-      locationPlace: locCascade.place,
-      locationShort: locCascade.short,
-      floorName: effectiveLocation.floorName,
-      roomName: locCascade.roomFormatted || effectiveLocation.roomName,
-      roomNumber: effectiveLocation.roomNumber,
-    },
+  const publicTicket = buildPublicPanelTicketPayload({
+    ticket: item.ticket,
+    serviceName: item.service.name,
+    priorityName: item.priority.name,
+    priorityColor: item.priority.colorHex,
+    locationName: locCascade.formatted,
+    locationPlace: locCascade.place,
+    locationShort: locCascade.short,
+    floorName: effectiveLocation.floorName,
+    roomName: locCascade.roomFormatted || effectiveLocation.roomName,
+    roomNumber: effectiveLocation.roomNumber,
+    speechConfig,
+  })
+
+  const publicPayload = {
+    ticket: publicTicket,
     speech,
   }
 
@@ -1033,21 +1196,45 @@ export async function recallTicket(ticketId: string, unitId: string) {
     .set({
       metadata: sql`jsonb_set(COALESCE(${tickets.metadata}, '{}'::jsonb), '{broadcastStatus}', '"WAITING"'::jsonb)`,
     })
-    .where(eq(tickets.id, item.ticket.id))
+    .where(and(eq(tickets.id, item.ticket.id), eq(tickets.unitId, unitId)))
 
-  await publishPanelEvent(unitId, {
-    type: 'TICKET_CALLED',
-    timestamp: new Date().toISOString(),
-    payload,
-  })
+  await Promise.all([
+    publishPanelEvent(unitId, {
+      type: 'TICKET_CALLED',
+      timestamp: new Date().toISOString(),
+      payload: publicPayload,
+    }),
+    publishAttendantEvent(unitId, {
+      type: 'TICKET_CALLED',
+      timestamp: new Date().toISOString(),
+      payload: {
+        ticketId: item.ticket.id,
+        formattedTicket: item.ticket.formattedTicket,
+        serviceId: item.ticket.serviceId,
+      },
+    }),
+  ])
 
-  return { success: true, data: payload }
+  return { success: true, data: publicPayload }
 }
 
 /**
  * Inicia o atendimento da senha chamada.
  */
 export async function startAttendance(ticketId: string) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT'])
+
+  const [existing] = await db
+    .select({ id: tickets.id, userId: tickets.userId })
+    .from(tickets)
+    .where(eq(tickets.id, ticketId))
+    .limit(1)
+
+  if (!existing) return null
+  if (sessionUser.role !== 'ADMIN' && existing.userId && existing.userId !== sessionUser.id) {
+    throw new Error('Acesso negado: esta senha pertence a outro operador.')
+  }
+
   const [ticket] = await db
     .update(tickets)
     .set({
@@ -1074,6 +1261,8 @@ export async function finishAttendance(
   },
   legacyResolution: 'SOLVED' | 'PENDING' = 'SOLVED'
 ) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT'])
+
   let ticketId: string
   let serviceId: string | undefined
   let resolution: 'SOLVED' | 'PENDING' | 'UNSOLVED' = 'SOLVED'
@@ -1098,6 +1287,10 @@ export async function finishAttendance(
     .limit(1)
 
   if (!ticket) return null
+
+  if (sessionUser.role !== 'ADMIN' && ticket.userId && ticket.userId !== sessionUser.id) {
+    throw new Error('Acesso negado: esta senha está sob responsabilidade de outro operador.')
+  }
 
   const now = new Date()
   const existingMeta = (ticket.metadata as any) || {}
@@ -1164,6 +1357,12 @@ export async function finishAttendance(
   // Remove da tabela de senhas ativas
   await db.delete(tickets).where(eq(tickets.id, ticketId))
 
+  await publishAttendantEvent(ticket.unitId, {
+    type: 'TICKET_FINISHED',
+    timestamp: finishedAt.toISOString(),
+    payload: { ticketId: ticket.id },
+  })
+
   return { id: ticket.id, status: 'FINISHED', held: false }
 }
 
@@ -1171,9 +1370,16 @@ export async function finishAttendance(
  * Marca senha como não compareceu (No-Show).
  */
 export async function markNoShow(ticketId: string) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT'])
+
   const [ticket] = await db.select().from(tickets).where(eq(tickets.id, ticketId)).limit(1)
   if (!ticket) return null
 
+  if (sessionUser.role !== 'ADMIN' && ticket.userId && ticket.userId !== sessionUser.id) {
+    throw new Error('Acesso negado: esta senha está sob responsabilidade de outro operador.')
+  }
+
+  const finishedAt = new Date()
   await db.insert(ticketsHistory).values({
     id: ticket.id,
     unitId: ticket.unitId,
@@ -1190,11 +1396,18 @@ export async function markNoShow(ticketId: string) {
     customerDoc: ticket.customerDoc,
     createdAt: ticket.createdAt,
     calledAt: ticket.calledAt,
-    finishedAt: new Date(),
+    finishedAt,
     metadata: ticket.metadata,
   })
 
   await db.delete(tickets).where(eq(tickets.id, ticketId))
+
+  await publishAttendantEvent(ticket.unitId, {
+    type: 'TICKET_FINISHED',
+    timestamp: finishedAt.toISOString(),
+    payload: { ticketId: ticket.id },
+  })
+
   return { id: ticket.id, status: 'NO_SHOW' }
 }
 
@@ -1456,7 +1669,8 @@ export async function getPanelInitialData(unitId: string, serviceIds?: string[])
     seenKeys.add(current.formattedTicket)
   }
 
-  const roomPrefix = (unit.metadata as any)?.speechConfig?.roomPrefix
+  const speechConfig = (unit.metadata as any)?.speechConfig
+  const roomPrefix = speechConfig?.roomPrefix
 
   const history = rawHistoryCandidates
     .filter((t) => {
@@ -1485,7 +1699,17 @@ export async function getPanelInitialData(unitId: string, serviceIds?: string[])
         roomPrefix
       )
       return {
-        ...t,
+        id: t.id,
+        serviceId: t.serviceId,
+        ticketPrefix: t.ticketPrefix,
+        ticketNumber: t.ticketNumber,
+        formattedTicket: t.formattedTicket,
+        customerName: formatPublicCustomerName(t.customerName, speechConfig),
+        status: t.status,
+        calledAt: t.calledAt,
+        serviceName: t.serviceName,
+        priorityName: t.priorityName,
+        priorityColor: t.priorityColor,
         locationFormatted: locCascade.formatted,
         locationPlace: locCascade.place,
         locationShort: locCascade.short,
@@ -1533,7 +1757,17 @@ export async function getPanelInitialData(unitId: string, serviceIds?: string[])
     allServices,
     currentTicket: current
       ? {
-          ...current,
+          id: current.id,
+          serviceId: current.serviceId,
+          ticketPrefix: current.ticketPrefix,
+          ticketNumber: current.ticketNumber,
+          formattedTicket: current.formattedTicket,
+          customerName: formatPublicCustomerName(current.customerName, speechConfig),
+          status: current.status,
+          calledAt: current.calledAt,
+          serviceName: current.serviceName,
+          priorityName: current.priorityName,
+          priorityColor: current.priorityColor,
           locationFormatted: currentLocCascade!.formatted,
           locationPlace: currentLocCascade!.place,
           locationShort: currentLocCascade!.short,
@@ -1554,6 +1788,9 @@ export async function getAttendantEligibleServices(params: {
   locationId?: string
   userId?: string
 }) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT'])
+  const effectiveUserId = sessionUser.id
+
   let roomId: string | null = null
   if (params.locationId) {
     const [loc] = await db
@@ -1565,11 +1802,11 @@ export async function getAttendantEligibleServices(params: {
   }
 
   // Se não foi passado locationId ou o local não tinha sala definida, resolve pela lotação do usuário
-  if (!roomId && params.userId) {
+  if (!roomId && effectiveUserId) {
     const [userLoc] = await db
       .select({ roomId: locations.roomId })
       .from(locations)
-      .where(and(eq(locations.currentUserId, params.userId), eq(locations.active, true)))
+      .where(and(eq(locations.currentUserId, effectiveUserId), eq(locations.active, true)))
       .limit(1)
     if (userLoc?.roomId) {
       roomId = userLoc.roomId
@@ -1593,7 +1830,7 @@ export async function getAttendantEligibleServices(params: {
   const eligibleServices = allServices.filter((s) => {
     // 1. Se o serviço tem atendente exclusivo, apenas aquele atendente específico é elegível
     if (s.userId) {
-      return Boolean(params.userId && s.userId === params.userId)
+      return Boolean(effectiveUserId && s.userId === effectiveUserId)
     }
 
     // 2. Se o atendente está alocado em uma SALA ESPECÍFICA:
@@ -1633,7 +1870,9 @@ export async function getAttendantEligibleServices(params: {
  * Obtém o estado da fila de atendimento para a tela do atendente.
  * Retorna senhas em espera, senha ativa, fichas pendentes/on-hold e serviços elegíveis.
  */
-export async function getAttendantQueueState(unitId: string, locationId?: string, userId?: string) {
+export async function getAttendantQueueState(unitId: string, locationId?: string, _userId?: string) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT'])
+  const userId = sessionUser.id
   const eligibleData = await getAttendantEligibleServices({ unitId, locationId, userId })
   const eligibleServiceIds = eligibleData.eligibleServices.map((s) => s.id)
 
@@ -1787,6 +2026,9 @@ export async function resumePendingTicket(params: {
   locationId: string
   userId?: string
 }) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT'])
+  const effectiveUserId = sessionUser.id
+
   // 0. Garante que não há atendimento em andamento ou chamado neste guichê/posto
   const [existingActive] = await db
     .select({
@@ -1826,7 +2068,7 @@ export async function resumePendingTicket(params: {
     .set({
       status: 'IN_PROGRESS',
       locationId: params.locationId,
-      userId: params.userId || null,
+      userId: effectiveUserId,
       startedAt: ticket.startedAt || new Date(),
     })
     .where(eq(tickets.id, params.ticketId))
@@ -1846,6 +2088,9 @@ export async function redirectTicket(params: {
   reason?: string
   attendantUserId?: string
 }) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT'])
+  const effectiveUserId = sessionUser.id
+
   const [current] = await db
     .select()
     .from(tickets)
@@ -1866,7 +2111,7 @@ export async function redirectTicket(params: {
     serviceId: current.serviceId,
     priorityId: current.priorityId,
     locationId: current.locationId,
-    userId: params.attendantUserId || current.userId,
+    userId: effectiveUserId,
     ticketNumber: current.ticketNumber,
     ticketPrefix: current.ticketPrefix,
     formattedTicket: current.formattedTicket,
@@ -1890,15 +2135,15 @@ export async function redirectTicket(params: {
       observation: `Cancelada por redirecionamento: ${reasonText}`,
       wasRedirected: true,
       targetServiceId: params.targetServiceId,
-      redirectedByUserId: params.attendantUserId,
+      redirectedByUserId: effectiveUserId,
     },
   })
 
   // Remove senha anterior das ativas
   await db.delete(tickets).where(eq(tickets.id, current.id))
 
-  // Notifica o cancelamento da senha anterior em tempo real
-  await publishPanelEvent(params.unitId, {
+  // Notifica o cancelamento da senha anterior para os atendentes autenticados em tempo real
+  await publishAttendantEvent(params.unitId, {
     type: 'TICKET_CANCELLED',
     timestamp: new Date().toISOString(),
     payload: {
@@ -1935,6 +2180,9 @@ export async function cancelIssuedTicket(params: {
   reason: string
   userId?: string
 }) {
+  const sessionUser = await requireAuth(['ADMIN', 'ATTENDANT', 'TRIAGE'])
+  const effectiveUserId = sessionUser.id
+
   const reason = params.reason?.trim()
   if (!reason || reason.length < 8) {
     return {
@@ -1961,7 +2209,7 @@ export async function cancelIssuedTicket(params: {
     serviceId: current.serviceId,
     priorityId: current.priorityId,
     locationId: current.locationId,
-    userId: params.userId || current.userId,
+    userId: effectiveUserId,
     ticketNumber: current.ticketNumber,
     ticketPrefix: current.ticketPrefix,
     formattedTicket: current.formattedTicket,
@@ -1981,15 +2229,15 @@ export async function cancelIssuedTicket(params: {
       cancelReason: reason,
       observation: `Cancelada na emissão/triagem: ${reason}`,
       cancelledAt: finishedAt.toISOString(),
-      cancelledByUserId: params.userId || null,
+      cancelledByUserId: effectiveUserId,
     },
   })
 
   // Remove da tabela de senhas ativas
   await db.delete(tickets).where(eq(tickets.id, current.id))
 
-  // Notifica atendentes e painéis em tempo real
-  await publishPanelEvent(params.unitId, {
+  // Notifica atendentes autenticados em tempo real
+  await publishAttendantEvent(params.unitId, {
     type: 'TICKET_CANCELLED',
     timestamp: new Date().toISOString(),
     payload: {
@@ -2011,6 +2259,8 @@ export async function getAttendedTicketsHistory(params: {
   date?: string
   searchQuery?: string
 }) {
+  await requireAuth(['ADMIN', 'ATTENDANT'])
+
   const [unitRec] = await db
     .select({ timezone: units.timezone })
     .from(units)
@@ -2044,7 +2294,6 @@ export async function getAttendedTicketsHistory(params: {
       locationName: locations.name,
       locationNumber: locations.number,
       attendantName: users.name,
-      attendantEmail: users.email,
     })
     .from(ticketsHistory)
     .innerJoin(services, eq(ticketsHistory.serviceId, services.id))

@@ -16,7 +16,7 @@ import {
   Activity,
   Radio
 } from 'lucide-react'
-import { getUnitData } from '@/actions/tickets'
+import { getPublicUnitBranding } from '@/actions/tickets'
 import { getSessionAction, logoutAction } from '@/actions/auth'
 import { AdminThemeToggle } from '@/components/theme/AdminThemeToggle'
 import { UserNavbarBadge } from '@/components/UserNavbarBadge'
@@ -35,7 +35,7 @@ export default function HomePage() {
     getSessionAction().then((u) => {
       if (u) setCurrentUser(u)
     })
-    getUnitData().then((data) => {
+    getPublicUnitBranding().then((data) => {
       if (data && data.unit) {
         setUnitId(data.unit.id)
         setUnitName(data.unit.name)
