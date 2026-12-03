@@ -2,14 +2,31 @@
 
 import { db } from '@/lib/db'
 import { units, floors, rooms, locations, users, userUnits, services, dailyCounters, tickets, ticketsHistory, priorities } from '@/lib/db/schema'
-import { eq, asc, desc, and, gte, lte, or, inArray, sql, isNull } from 'drizzle-orm'
+import { eq, asc, desc, and, gte, lte, lt, or, inArray, sql, isNull } from 'drizzle-orm'
 import bcrypt from 'bcryptjs'
-import { publishPanelEvent } from '@/lib/redis'
+import { z } from 'zod'
+import { publishPanelEvent, publishAttendantEvent } from '@/lib/redis'
+import { requireAuth } from '@/lib/auth'
+
+const createUserSchema = z.object({
+  name: z.string().trim().min(2, 'O nome deve ter pelo menos 2 caracteres.').max(120),
+  email: z.string().trim().email('E-mail inválido.').max(120),
+  password: z.string().min(8, 'A senha deve ter no mínimo 8 caracteres.').max(128),
+  role: z.enum(['ADMIN', 'ATTENDANT', 'TRIAGE']),
+})
+
+const updateUserSchema = z.object({
+  name: z.string().trim().min(2, 'O nome deve ter pelo menos 2 caracteres.').max(120),
+  email: z.string().trim().email('E-mail inválido.').max(120),
+  role: z.enum(['ADMIN', 'ATTENDANT', 'TRIAGE']),
+  password: z.string().trim().optional(),
+})
 
 /**
  * 1. UNIDADES: Listar, Criar e Atualizar
  */
 export async function getUnitsList() {
+  await requireAuth(['ADMIN'])
   return db.select().from(units).orderBy(desc(units.createdAt))
 }
 
@@ -20,6 +37,7 @@ export async function createUnit(data: {
   logoUrl?: string
   timezone?: string
 }) {
+  await requireAuth(['ADMIN'])
   const [newUnit] = await db
     .insert(units)
     .values({
@@ -41,6 +59,7 @@ export async function updateUnit(unitId: string, data: {
   logoUrl?: string
   timezone?: string
 }) {
+  await requireAuth(['ADMIN'])
   const [updated] = await db
     .update(units)
     .set({
@@ -60,6 +79,7 @@ export async function updateUnit(unitId: string, data: {
  * 2. ANDARES: Listar, Criar, Atualizar e Remover
  */
 export async function getFloorsByUnit(unitId: string) {
+  await requireAuth(['ADMIN'])
   return db
     .select()
     .from(floors)
@@ -72,6 +92,7 @@ export async function createFloor(data: {
   name: string
   number: number
 }) {
+  await requireAuth(['ADMIN'])
   const [newFloor] = await db
     .insert(floors)
     .values({
@@ -89,6 +110,7 @@ export async function updateFloor(floorId: string, data: {
   name: string
   number: number
 }) {
+  await requireAuth(['ADMIN'])
   const [updated] = await db
     .update(floors)
     .set({
@@ -102,6 +124,7 @@ export async function updateFloor(floorId: string, data: {
 }
 
 export async function deleteFloor(floorId: string) {
+  await requireAuth(['ADMIN'])
   // Desvincula salas pertencentes antes de deletar
   await db.update(rooms).set({ floorId: null }).where(eq(rooms.floorId, floorId))
   const [deleted] = await db.delete(floors).where(eq(floors.id, floorId)).returning()
@@ -112,6 +135,7 @@ export async function deleteFloor(floorId: string) {
  * 3. SALAS: Listar, Criar, Atualizar e Remover
  */
 export async function getRoomsByUnit(unitId: string) {
+  await requireAuth(['ADMIN'])
   return db
     .select({
       id: rooms.id,
@@ -133,6 +157,7 @@ export async function createRoom(data: {
   name: string
   number?: string
 }) {
+  await requireAuth(['ADMIN'])
   const [newRoom] = await db
     .insert(rooms)
     .values({
@@ -152,6 +177,7 @@ export async function updateRoom(roomId: string, data: {
   number?: string
   floorId?: string
 }) {
+  await requireAuth(['ADMIN'])
   const [updated] = await db
     .update(rooms)
     .set({
@@ -166,6 +192,7 @@ export async function updateRoom(roomId: string, data: {
 }
 
 export async function deleteRoom(roomId: string) {
+  await requireAuth(['ADMIN'])
   // Desvincula mesas/guichês pertencentes antes de deletar
   await db.update(locations).set({ roomId: null }).where(eq(locations.roomId, roomId))
   const [deleted] = await db.delete(rooms).where(eq(rooms.id, roomId)).returning()
@@ -176,6 +203,7 @@ export async function deleteRoom(roomId: string) {
  * 4. MESAS / GUICHÊS (Locais): Listar, Criar, Atualizar, Vincular e Remover
  */
 export async function getLocationsWithDetails(unitId: string) {
+  await requireAuth(['ADMIN'])
   return db
     .select({
       id: locations.id,
@@ -202,6 +230,7 @@ export async function createLocation(data: {
   name: string // "Guichê" ou "Mesa"
   number: number
 }) {
+  await requireAuth(['ADMIN'])
   try {
     const [newLoc] = await db
       .insert(locations)
@@ -228,6 +257,7 @@ export async function updateLocation(locationId: string, data: {
   number: number
   roomId?: string
 }) {
+  await requireAuth(['ADMIN'])
   try {
     const [updated] = await db
       .update(locations)
@@ -257,11 +287,13 @@ export async function updateLocation(locationId: string, data: {
 }
 
 export async function deleteLocation(locationId: string) {
+  await requireAuth(['ADMIN'])
   const [deleted] = await db.delete(locations).where(eq(locations.id, locationId)).returning()
   return deleted
 }
 
 export async function bindAttendantToLocation(locationId: string, userId: string | null) {
+  await requireAuth(['ADMIN'])
   if (userId) {
     // Desvincula o usuário de qualquer outro guichê
     await db
@@ -291,6 +323,7 @@ export async function bindAttendantToLocation(locationId: string, userId: string
  * 5. USUÁRIOS: Listar, Criar, Atualizar e Remover
  */
 export async function getUsersList() {
+  await requireAuth(['ADMIN'])
   return db
     .select({
       id: users.id,
@@ -311,15 +344,17 @@ export async function createUser(data: {
   password: string
   role: 'ADMIN' | 'ATTENDANT' | 'TRIAGE'
 }) {
-  const passwordHash = await bcrypt.hash(data.password, 10)
+  await requireAuth(['ADMIN'])
+  const parsed = createUserSchema.parse(data)
+  const passwordHash = await bcrypt.hash(parsed.password, 10)
 
   const [newUser] = await db
     .insert(users)
     .values({
-      name: data.name.trim(),
-      email: data.email.trim().toLowerCase(),
+      name: parsed.name,
+      email: parsed.email.toLowerCase(),
       passwordHash,
-      role: data.role,
+      role: parsed.role,
       active: true,
     })
     .returning({
@@ -341,19 +376,25 @@ export async function updateUser(userId: string, data: {
   role: 'ADMIN' | 'ATTENDANT' | 'TRIAGE'
   password?: string
 }) {
+  await requireAuth(['ADMIN'])
+  const parsed = updateUserSchema.parse(data)
+
   const updateData: {
     name: string
     email: string
     role: 'ADMIN' | 'ATTENDANT' | 'TRIAGE'
     passwordHash?: string
   } = {
-    name: data.name.trim(),
-    email: data.email.trim().toLowerCase(),
-    role: data.role,
+    name: parsed.name,
+    email: parsed.email.toLowerCase(),
+    role: parsed.role,
   }
 
-  if (data.password && data.password.trim()) {
-    updateData.passwordHash = await bcrypt.hash(data.password.trim(), 10)
+  if (parsed.password && parsed.password.length > 0) {
+    if (parsed.password.length < 8) {
+      throw new Error('A senha deve ter no mínimo 8 caracteres.')
+    }
+    updateData.passwordHash = await bcrypt.hash(parsed.password, 10)
   }
 
   const [updated] = await db
@@ -374,6 +415,10 @@ export async function updateUser(userId: string, data: {
 }
 
 export async function deleteUser(userId: string) {
+  const sessionUser = await requireAuth(['ADMIN'])
+  if (sessionUser.id === userId) {
+    throw new Error('Não é permitido excluir a própria conta administrativa em uso.')
+  }
   // Desvincula de guichês/mesas primeiro
   await db.update(locations).set({ currentUserId: null }).where(eq(locations.currentUserId, userId))
   const [deleted] = await db.delete(users).where(eq(users.id, userId)).returning({ id: users.id })
@@ -384,6 +429,7 @@ export async function deleteUser(userId: string) {
  * 6. CONFIGURAÇÃO DE VOZ (SPEECH CONFIG) DA UNIDADE
  */
 export async function getUnitSpeechConfig(unitId: string) {
+  await requireAuth(['ADMIN'])
   const [unit] = await db
     .select({ metadata: units.metadata })
     .from(units)
@@ -411,6 +457,7 @@ export async function getUnitSpeechConfig(unitId: string) {
 }
 
 export async function saveUnitSpeechConfig(unitId: string, speechConfig: any) {
+  await requireAuth(['ADMIN'])
   const [unit] = await db.select().from(units).where(eq(units.id, unitId)).limit(1)
   if (!unit) throw new Error('Unidade não encontrada.')
 
@@ -442,6 +489,7 @@ export interface UnitAttendanceConfig {
 }
 
 export async function getUnitAttendanceConfig(unitId: string): Promise<UnitAttendanceConfig> {
+  await requireAuth(['ADMIN'])
   const [unit] = await db
     .select({ metadata: units.metadata })
     .from(units)
@@ -461,6 +509,7 @@ export async function getUnitAttendanceConfig(unitId: string): Promise<UnitAtten
 }
 
 export async function saveUnitAttendanceConfig(unitId: string, attendanceConfig: UnitAttendanceConfig) {
+  await requireAuth(['ADMIN'])
   const [unit] = await db.select().from(units).where(eq(units.id, unitId)).limit(1)
   if (!unit) throw new Error('Unidade não encontrada.')
 
@@ -482,7 +531,7 @@ export async function saveUnitAttendanceConfig(unitId: string, attendanceConfig:
     .where(eq(units.id, unitId))
     .returning()
 
-  await publishPanelEvent(unitId, {
+  await publishAttendantEvent(unitId, {
     type: 'CONFIG_CHANGED',
     timestamp: new Date().toISOString(),
     payload: {
@@ -509,6 +558,7 @@ export async function resetUnitTicketCounter(params: {
   unitId: string
   clearWaitingQueue?: boolean
 }) {
+  await requireAuth(['ADMIN'])
   const [unit] = await db.select().from(units).where(eq(units.id, params.unitId)).limit(1)
   if (!unit) throw new Error('Unidade não encontrada.')
 
@@ -577,7 +627,7 @@ export async function resetUnitTicketCounter(params: {
     timestamp: nowStr,
     payload: { action: 'RESET_COUNTERS', clearedCount },
   }).catch(() => {})
-  await publishPanelEvent(params.unitId, {
+  await publishAttendantEvent(params.unitId, {
     type: 'CONFIG_CHANGED',
     timestamp: nowStr,
     payload: { action: 'RESET_COUNTERS', clearedCount },
@@ -594,6 +644,7 @@ export async function resetUnitTicketCounter(params: {
  * 8. SERVIÇOS: Listar, Criar, Atualizar e Remover com Vinculação a Sala ou Usuário
  */
 export async function getServicesByUnit(unitId: string) {
+  await requireAuth(['ADMIN'])
   const [serviceList, unitLocations] = await Promise.all([
     db
       .select({
@@ -666,6 +717,7 @@ export async function createService(data: {
   roomId?: string | null
   userId?: string | null
 }) {
+  await requireAuth(['ADMIN'])
   let resolvedRoomId = data.roomId || null
 
   // Se o serviço for restrito a um atendente e não informou sala, descobre a sala da lotação do atendente
@@ -706,6 +758,7 @@ export async function updateService(serviceId: string, data: {
   userId?: string | null
   active?: boolean
 }) {
+  await requireAuth(['ADMIN'])
   let resolvedRoomId = data.roomId !== undefined ? data.roomId : null
 
   // Se o serviço for restrito a um atendente e não informou sala, descobre a sala da lotação do atendente
@@ -738,8 +791,47 @@ export async function updateService(serviceId: string, data: {
 }
 
 export async function deleteService(serviceId: string) {
+  await requireAuth(['ADMIN'])
   await db.delete(services).where(eq(services.id, serviceId))
   return { success: true }
+}
+
+/**
+ * Anonimiza dados pessoais (customerName e customerDoc) no histórico anterior ao período de retenção LGPD.
+ */
+export async function anonymizeHistoricalPii(params: {
+  unitId?: string
+  retentionDays?: number
+}) {
+  await requireAuth(['ADMIN'])
+  const days = Math.max(1, Math.min(3650, params.retentionDays ?? 90))
+  const cutoffDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+
+  const conditions = [
+    lt(ticketsHistory.createdAt, cutoffDate),
+    or(
+      sql`${ticketsHistory.customerName} IS NOT NULL`,
+      sql`${ticketsHistory.customerDoc} IS NOT NULL`
+    ),
+  ]
+  if (params.unitId) {
+    conditions.push(eq(ticketsHistory.unitId, params.unitId))
+  }
+
+  const updated = await db
+    .update(ticketsHistory)
+    .set({
+      customerName: null,
+      customerDoc: null,
+    })
+    .where(and(...conditions))
+    .returning({ id: ticketsHistory.id })
+
+  return {
+    success: true,
+    anonymizedCount: updated.length,
+    cutoffDate: cutoffDate.toISOString(),
+  }
 }
 
 /**
@@ -809,6 +901,7 @@ export async function getAdminTicketsReport(filters: TicketReportFilters = {}): 
   items: TicketReportItem[]
   summary: TicketReportSummary
 }> {
+  await requireAuth(['ADMIN'])
   // Parsing de Datas
   let startDateTime: Date | undefined
   let endDateTime: Date | undefined
