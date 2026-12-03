@@ -362,8 +362,8 @@ export default function AtendimentoPage() {
       refreshQueue(unit.id, selectedLocationId, currentUser.id)
       const timer = setInterval(() => refreshQueue(unit.id, selectedLocationId, currentUser.id), 5000)
 
-      // Conexão em tempo real via SSE para receber status de reprodução na TV e atualizações de fila
-      const eventSource = new EventSource(`/api/realtime/sse?unitId=${encodeURIComponent(unit.id)}`)
+      // Conexão em tempo real via SSE no canal restrito de operadores autenticados
+      const eventSource = new EventSource(`/api/realtime/sse?unitId=${encodeURIComponent(unit.id)}&scope=attendant`)
 
       eventSource.onmessage = (event) => {
         if (!event.data) return

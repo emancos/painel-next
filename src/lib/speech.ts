@@ -11,6 +11,11 @@ class SpeechQueueManager {
   private isPlaying = false
   private audioCtx: AudioContext | null = null
   private isUnlocked = false
+  private panelToken: string | null = null
+
+  public setPanelToken(token: string | null) {
+    this.panelToken = token
+  }
 
   public unlockAudio() {
     if (typeof window === 'undefined') return
@@ -130,10 +135,13 @@ class SpeechQueueManager {
 
   private async playEdgeTTS(text: string, voice?: string, rate?: string, pitch?: string): Promise<boolean> {
     try {
-      console.log('[Audio] Sintetizando Edge-TTS:', { voice, rate, pitch, text })
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (this.panelToken) {
+        headers['x-panel-token'] = this.panelToken
+      }
       const response = await fetch('/api/tts', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           text,
           voice: voice || 'pt-BR-FranciscaNeural',

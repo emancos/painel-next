@@ -61,6 +61,7 @@ export default function TVPanelPage({ params }: PanelPageProps) {
   }
 
   const currentTicketRef = useRef<FeaturedTicketData | null>(null)
+  const panelTokenRef = useRef<string | null>(null)
   const displayQueueRef = useRef<QueuedCallItem[]>([])
   const isDisplayingRef = useRef<boolean>(false)
 
@@ -214,6 +215,10 @@ export default function TVPanelPage({ params }: PanelPageProps) {
       if (!res.ok) return
 
       const data = await res.json()
+      if (data.panelToken) {
+        panelTokenRef.current = data.panelToken
+        speechManager.setPanelToken(data.panelToken)
+      }
       if (data.unit?.name) setUnitName(data.unit.name)
       if (data.unit?.subtitle) setUnitSubtitle(data.unit.subtitle)
       if (data.unit?.logoUrl) {
@@ -344,9 +349,13 @@ export default function TVPanelPage({ params }: PanelPageProps) {
     setIsFlashing(true)
 
     // 4. Notifica o backend e os atendentes que esta senha está SENDO REPRODUZIDA NA TELA AGORA
+    const statusHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (panelTokenRef.current) {
+      statusHeaders['x-panel-token'] = panelTokenRef.current
+    }
     fetch('/api/panel/ticket-status', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: statusHeaders,
       body: JSON.stringify({
         unitId,
         ticketId: item.ticketId,
@@ -372,7 +381,7 @@ export default function TVPanelPage({ params }: PanelPageProps) {
     // 6. Notifica o backend e os atendentes que esta senha FOI REPRODUZIDA NA TELA
     fetch('/api/panel/ticket-status', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: statusHeaders,
       body: JSON.stringify({
         unitId,
         ticketId: item.ticketId,
@@ -487,6 +496,11 @@ export default function TVPanelPage({ params }: PanelPageProps) {
     // Conectar ao Server-Sent Events (SSE)
     const eventSource = new EventSource(`/api/realtime/sse?unitId=${encodeURIComponent(unitId)}`)
 
+    // Renova o token assinado do painel a cada 12h para TVs em operação contínua 24/7
+    const tokenRefreshTimer = setInterval(() => {
+      loadPanelData(selectedServiceIdsRef.current)
+    }, 12 * 60 * 60 * 1000)
+
     eventSource.onopen = () => {
       if (isMounted) setIsConnected(true)
     }
@@ -566,6 +580,7 @@ export default function TVPanelPage({ params }: PanelPageProps) {
 
     return () => {
       isMounted = false
+      clearInterval(tokenRefreshTimer)
       eventSource.close()
       displayQueueRef.current = []
       isDisplayingRef.current = false

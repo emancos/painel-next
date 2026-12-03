@@ -1,15 +1,36 @@
 import { NextRequest } from 'next/server'
 import { createRedisSubscriber } from '@/lib/redis'
+import { getCurrentUser } from '@/lib/auth'
 
 export const dynamic = 'force-dynamic'
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export async function GET(req: NextRequest) {
   const searchParams = req.nextUrl.searchParams
   const unitId = searchParams.get('unitId')
+  const scope = searchParams.get('scope') || 'panel'
 
-  if (!unitId) {
-    return new Response('Parâmetro unitId é obrigatório.', { status: 400 })
+  if (!unitId || !UUID_REGEX.test(unitId)) {
+    return new Response('Parâmetro unitId inválido ou obrigatório.', { status: 400 })
   }
+
+  if (scope !== 'panel' && scope !== 'attendant') {
+    return new Response('Escopo SSE inválido.', { status: 400 })
+  }
+
+  // O canal de operadores (attendant) recebe eventos internos (emissão, fila, status) e exige sessão autenticada
+  if (scope === 'attendant') {
+    const sessionUser = await getCurrentUser()
+    if (!sessionUser) {
+      return new Response('Não autorizado.', { status: 401 })
+    }
+    if (!['ADMIN', 'ATTENDANT'].includes(sessionUser.role)) {
+      return new Response('Acesso negado.', { status: 403 })
+    }
+  }
+
+  const channel = scope === 'attendant' ? `unit:${unitId}:attendants` : `unit:${unitId}:panel`
 
   const encoder = new TextEncoder()
   let subscriber: ReturnType<typeof createRedisSubscriber> | null = null
@@ -17,18 +38,19 @@ export async function GET(req: NextRequest) {
 
   const stream = new ReadableStream({
     start(controller) {
-      // 1. Mensagem inicial de conexão estabelecida
-      controller.enqueue(encoder.encode(`event: connected\ndata: ${JSON.stringify({ status: 'connected', unitId })}\n\n`))
+      controller.enqueue(
+        encoder.encode(`event: connected\ndata: ${JSON.stringify({ status: 'connected', unitId, scope })}\n\n`)
+      )
 
       try {
-        // 2. Conectar ao Redis Subscriber
         subscriber = createRedisSubscriber()
-        const channel = `unit:${unitId}:panel`
 
         subscriber.subscribe(channel, (err) => {
           if (err) {
             console.error(`[SSE] Erro ao subscrever canal ${channel}:`, err)
-            controller.enqueue(encoder.encode(`event: error\ndata: ${JSON.stringify({ message: 'Falha no canal Redis' })}\n\n`))
+            controller.enqueue(
+              encoder.encode(`event: error\ndata: ${JSON.stringify({ message: 'Falha no canal Redis' })}\n\n`)
+            )
           }
         })
 
@@ -43,7 +65,6 @@ export async function GET(req: NextRequest) {
         console.warn('[SSE] Redis indisponível no momento. Conexão mantida em fallback local:', (err as Error).message)
       }
 
-      // 3. Heartbeat a cada 15 segundos para manter a conexão viva contra timeouts de proxies/firewall
       heartbeatTimer = setInterval(() => {
         try {
           controller.enqueue(encoder.encode(': heartbeat\n\n'))
@@ -70,9 +91,9 @@ export async function GET(req: NextRequest) {
     status: 200,
     headers: {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform',
+      'Cache-Control': 'no-cache, no-store, no-transform',
       'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no', // Evita buffering no Nginx
+      'X-Accel-Buffering': 'no',
     },
   })
 }
