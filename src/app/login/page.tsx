@@ -3,10 +3,20 @@
 import { useState, useTransition, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { loginAction } from '@/actions/auth'
-import { getUnitData } from '@/actions/tickets'
+import { getPublicUnitBranding } from '@/actions/tickets'
 import { Lock, Mail, ArrowRight, ArrowLeft, ShieldCheck, AlertCircle } from 'lucide-react'
 import Link from 'next/link'
 import { AdminThemeToggle } from '@/components/theme/AdminThemeToggle'
+
+function sanitizeRedirectPath(raw: string | null): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  // Permite apenas caminhos relativos internos iniciados por '/' único (bloqueia //evil.com, https://, javascript:, \)
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\') || trimmed.includes('://')) {
+    return null
+  }
+  return trimmed
+}
 
 export default function LoginPage() {
   const router = useRouter()
@@ -20,10 +30,10 @@ export default function LoginPage() {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search)
-      setRedirectPath(params.get('redirect'))
+      setRedirectPath(sanitizeRedirectPath(params.get('redirect')))
     }
 
-    getUnitData()
+    getPublicUnitBranding()
       .then((data) => {
         if (data && data.unit) {
           setUnit(data.unit)
