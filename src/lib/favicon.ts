@@ -1,4 +1,4 @@
-export const DEFAULT_FAVICON = '/favicon.svg'
+export const DEFAULT_FAVICON = '/favicon.png'
 
 /**
  * Atualiza o favicon dinamicamente no DOM do navegador em tempo de execução no cliente.
