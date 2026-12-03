@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { Ticket, X, Megaphone, User, Clock, ChevronRight } from 'lucide-react'
 import { IssuedTicketNotificationData } from '@/lib/attendantNotifications'
+import { getStandardPriorityHex } from '@/lib/priorityColors'
 
 interface Props {
   ticket: IssuedTicketNotificationData | null
@@ -85,16 +86,21 @@ export function AttendantTicketToast({
               <span className="text-2xl font-black font-mono text-cyan-600 dark:text-cyan-400 tracking-tight">
                 {ticket.formattedTicket}
               </span>
-              <span
-                className="text-[10px] font-bold px-2 py-0.5 rounded-full border shadow-xs"
-                style={{
-                  backgroundColor: ticket.priorityColor ? `${ticket.priorityColor}20` : '#06B6D420',
-                  color: ticket.priorityColor || '#06B6D4',
-                  borderColor: ticket.priorityColor ? `${ticket.priorityColor}40` : '#06B6D440',
-                }}
-              >
-                {ticket.priorityName}
-              </span>
+              {(() => {
+                const badgeHex = getStandardPriorityHex(ticket.priorityName, ticket.priorityColor)
+                return (
+                  <span
+                    className="text-[10px] font-bold px-2 py-0.5 rounded-full border shadow-xs"
+                    style={{
+                      backgroundColor: `${badgeHex}20`,
+                      color: badgeHex,
+                      borderColor: `${badgeHex}40`,
+                    }}
+                  >
+                    {ticket.priorityName}
+                  </span>
+                )
+              })()}
             </div>
 
             <p className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate max-w-[210px]">

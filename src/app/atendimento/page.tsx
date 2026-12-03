@@ -16,6 +16,7 @@ import {
   getAttendedTicketsHistory
 } from '@/actions/tickets'
 import { getSessionAction, logoutAction } from '@/actions/auth'
+import { getPriorityTier, getStandardPriorityHex } from '@/lib/priorityColors'
 import { 
   Megaphone, 
   RotateCcw, 
@@ -295,9 +296,7 @@ export default function AtendimentoPage() {
 
     // 3. Toca o alerta sonoro sintetizado Web Audio (cross-platform Windows & Linux)
     if (settings.soundEnabled) {
-      const isSpecial =
-        (ticketData.priorityName || '').toLowerCase().includes('especial') ||
-        (ticketData.priorityName || '').includes('80')
+      const isSpecial = getPriorityTier(ticketData.priorityName, undefined, ticketData.priorityColor) === 'urgent'
       attendantNotificationManager.playTicketSound(isSpecial ? 'urgent' : settings.soundType)
     }
 
@@ -906,7 +905,7 @@ export default function AtendimentoPage() {
                     <div className="flex items-center justify-center space-x-2.5 pt-1 flex-wrap gap-y-2">
                       <span
                         className="px-4 py-1 rounded-full text-xs font-black text-white uppercase tracking-wider shadow-sm"
-                        style={{ backgroundColor: currentTicket.priorityColor || '#06B6D4' }}
+                        style={{ backgroundColor: getStandardPriorityHex(currentTicket.priorityName, currentTicket.priorityColor) }}
                       >
                         {currentTicket.priorityName}
                       </span>
@@ -1094,7 +1093,7 @@ export default function AtendimentoPage() {
                   <div
                     key={t.id}
                     className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200/90 dark:border-slate-800/80 flex items-center justify-between hover:border-cyan-400 dark:hover:border-cyan-500/50 hover:translate-x-1 transition-all gap-2 shadow-2xs"
-                    style={{ borderLeftColor: t.priorityColor || '#06B6D4', borderLeftWidth: '4px' }}
+                    style={{ borderLeftColor: getStandardPriorityHex(t.priorityName, t.priorityColor), borderLeftWidth: '4px' }}
                   >
                     <div className="flex items-center space-x-3 min-w-0">
                       <span className="text-xs font-mono font-black text-slate-400 dark:text-slate-500 w-5 shrink-0">
@@ -1107,7 +1106,7 @@ export default function AtendimentoPage() {
                           </span>
                           <span
                             className="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs"
-                            style={{ backgroundColor: t.priorityColor }}
+                            style={{ backgroundColor: getStandardPriorityHex(t.priorityName, t.priorityColor) }}
                             title={t.priorityName}
                           />
                         </div>
@@ -1195,7 +1194,7 @@ export default function AtendimentoPage() {
                       </span>
                       <span
                         className="px-2.5 py-0.5 rounded-full text-xs font-bold text-white"
-                        style={{ backgroundColor: t.priorityColor }}
+                        style={{ backgroundColor: getStandardPriorityHex(t.priorityName, t.priorityColor) }}
                       >
                         {t.priorityName}
                       </span>
@@ -1316,7 +1315,7 @@ export default function AtendimentoPage() {
                         </span>
                         <span
                           className="px-2 py-0.5 rounded text-[10px] font-bold text-white"
-                          style={{ backgroundColor: h.priorityColor }}
+                          style={{ backgroundColor: getStandardPriorityHex(h.priorityName, h.priorityColor) }}
                         >
                           {h.priorityName}
                         </span>
