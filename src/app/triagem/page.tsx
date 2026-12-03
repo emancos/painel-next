@@ -28,6 +28,7 @@ import {
 import Link from 'next/link'
 import { AdminThemeToggle } from '@/components/theme/AdminThemeToggle'
 import { UserNavbarBadge } from '@/components/UserNavbarBadge'
+import { getPriorityTier, getStandardPriorityHex } from '@/lib/priorityColors'
 import { NavbarShortcuts } from '@/components/NavbarShortcuts'
 import { setDocumentFavicon } from '@/lib/favicon'
 
@@ -47,6 +48,7 @@ interface PriorityItem {
   id: number
   name: string
   description: string | null
+  weight?: number
   colorHex: string
 }
 
@@ -287,17 +289,17 @@ export default function TriagemTotemPage() {
   }
 
   const getPriorityVisuals = (p: PriorityItem) => {
-    const n = p.name.toLowerCase()
-    if (n.includes('especial') || n.includes('pcd') || n.includes('80')) {
+    const tier = getPriorityTier(p.name, p.weight, p.colorHex)
+    if (tier === 'urgent') {
       return {
-        tag: '80+ • PCD • Mobilidade Reduzida',
-        activeClass: 'border-2 border-purple-500 bg-purple-50/90 dark:bg-purple-500/20 text-purple-950 dark:text-purple-200 shadow-md ring-2 ring-purple-500/30',
-        inactiveClass: 'border border-slate-200 dark:border-purple-900/40 bg-white dark:bg-slate-900/40 hover:border-purple-400',
-        dotClass: 'bg-purple-500',
-        pillClass: 'bg-purple-100 text-purple-900 dark:bg-purple-500/20 dark:text-purple-300 border border-purple-300 dark:border-purple-500/30 font-bold',
+        tag: 'Urgência • 80+ • PCD',
+        activeClass: 'border-2 border-red-500 bg-red-50/90 dark:bg-red-500/20 text-red-950 dark:text-red-200 shadow-md ring-2 ring-red-500/30',
+        inactiveClass: 'border border-slate-200 dark:border-red-900/40 bg-white dark:bg-slate-900/40 hover:border-red-400',
+        dotClass: 'bg-red-500',
+        pillClass: 'bg-red-100 text-red-900 dark:bg-red-500/20 dark:text-red-300 border border-red-300 dark:border-red-500/30 font-bold',
       }
     }
-    if (n.includes('priorit') || n.includes('60')) {
+    if (tier === 'priority') {
       return {
         tag: '60+ • Gestantes • Lactantes',
         activeClass: 'border-2 border-amber-500 bg-amber-50/90 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200 shadow-md ring-2 ring-amber-500/30',
@@ -662,7 +664,7 @@ export default function TriagemTotemPage() {
                         <div className="flex items-center space-x-2.5">
                           <span
                             className={`w-3.5 h-3.5 rounded-full ${vis.dotClass} shadow-xs`}
-                            style={{ backgroundColor: p.colorHex || undefined }}
+                            style={{ backgroundColor: getStandardPriorityHex(p.name, p.colorHex, p.weight) }}
                           />
                           <span className="font-black text-slate-900 dark:text-white text-base">{p.name}</span>
                         </div>
@@ -815,7 +817,7 @@ export default function TriagemTotemPage() {
                 </div>
                 <div
                   className="inline-block px-3 py-0.5 rounded-full text-[11px] font-bold uppercase text-white mt-1 shadow-sm"
-                  style={{ backgroundColor: issuedTicket.priorityColor }}
+                  style={{ backgroundColor: getStandardPriorityHex(issuedTicket.priorityName, issuedTicket.priorityColor) }}
                 >
                   {issuedTicket.priorityName}
                 </div>
