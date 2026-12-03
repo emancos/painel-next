@@ -35,6 +35,7 @@ import {
   TicketReportItem,
   TicketReportSummary,
 } from '@/actions/admin'
+import { getStandardPriorityHex } from '@/lib/priorityColors'
 
 interface AdminReportsTabProps {
   units: any[]
@@ -703,16 +704,21 @@ export function AdminReportsTab({
                         <span className="font-mono font-black text-sm px-2.5 py-1 rounded-lg bg-slate-900 text-white dark:bg-slate-800 dark:text-cyan-300 border border-slate-700/60 shadow-2xs">
                           {t.formattedTicket}
                         </span>
-                        <span
-                          className="text-[9px] px-2 py-0.5 rounded-full font-bold shadow-2xs"
-                          style={{
-                            backgroundColor: `${t.priorityColor}25`,
-                            color: t.priorityColor,
-                            border: `1px solid ${t.priorityColor}50`,
-                          }}
-                        >
-                          {t.priorityName}
-                        </span>
+                        {(() => {
+                          const pHex = getStandardPriorityHex(t.priorityName, t.priorityColor)
+                          return (
+                            <span
+                              className="text-[9px] px-2 py-0.5 rounded-full font-bold shadow-2xs"
+                              style={{
+                                backgroundColor: `${pHex}25`,
+                                color: pHex,
+                                border: `1px solid ${pHex}50`,
+                              }}
+                            >
+                              {t.priorityName}
+                            </span>
+                          )
+                        })()}
                       </div>
                     </td>
 
@@ -831,16 +837,21 @@ export function AdminReportsTab({
                     <span className="font-mono font-black text-sm px-2.5 py-1 rounded-lg bg-slate-900 text-white dark:bg-slate-800 dark:text-cyan-300 border border-slate-700/60 shadow-2xs">
                       {t.formattedTicket}
                     </span>
-                    <span
-                      className="text-[9px] px-2 py-0.5 rounded-full font-bold shadow-2xs"
-                      style={{
-                        backgroundColor: `${t.priorityColor}25`,
-                        color: t.priorityColor,
-                        border: `1px solid ${t.priorityColor}50`,
-                      }}
-                    >
-                      {t.priorityName}
-                    </span>
+                    {(() => {
+                      const pHex = getStandardPriorityHex(t.priorityName, t.priorityColor)
+                      return (
+                        <span
+                          className="text-[9px] px-2 py-0.5 rounded-full font-bold shadow-2xs"
+                          style={{
+                            backgroundColor: `${pHex}25`,
+                            color: pHex,
+                            border: `1px solid ${pHex}50`,
+                          }}
+                        >
+                          {t.priorityName}
+                        </span>
+                      )
+                    })()}
                   </div>
                   <div>{getStatusBadge(t.status)}</div>
                 </div>
