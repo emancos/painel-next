@@ -124,8 +124,8 @@ export async function changeUserPassword(formData: {
     return { success: false, message: 'Informe a senha atual.' }
   }
 
-  if (!newPassword || newPassword.length < 6) {
-    return { success: false, message: 'A nova senha deve ter no mínimo 6 caracteres.' }
+  if (!newPassword || newPassword.length < 8) {
+    return { success: false, message: 'A nova senha deve ter no mínimo 8 caracteres.' }
   }
 
   if (newPassword !== confirmPassword) {
@@ -155,6 +155,9 @@ export async function changeUserPassword(formData: {
     .set({ passwordHash: newHash })
     .where(eq(users.id, sessionUser.id))
 
+  // Renova o cookie da sessão atual com a nova assinatura de senha (revogando sessões antigas em outros dispositivos)
+  await updateUserSession({}, newHash)
+
   return { success: true, message: 'Senha alterada com sucesso!' }
 }
 
@@ -176,12 +179,15 @@ export async function removeUserAvatar(): Promise<{ success: boolean; message: s
   if (dbUser?.avatarUrl) {
     // Se o avatar for um arquivo local na pasta /avatars/
     if (dbUser.avatarUrl.startsWith('/avatars/')) {
-      const fileName = dbUser.avatarUrl.replace('/avatars/', '')
-      const filePath = path.join(process.cwd(), 'public', 'avatars', fileName)
-      try {
-        await unlink(filePath)
-      } catch {
-        // Ignora caso o arquivo já tenha sido removido do disco
+      const fileName = path.basename(dbUser.avatarUrl)
+      const avatarsDir = path.resolve(process.cwd(), 'public', 'avatars')
+      const filePath = path.resolve(avatarsDir, fileName)
+      if (filePath.startsWith(avatarsDir + path.sep)) {
+        try {
+          await unlink(filePath)
+        } catch {
+          // Ignora caso o arquivo já tenha sido removido do disco
+        }
       }
     }
 
