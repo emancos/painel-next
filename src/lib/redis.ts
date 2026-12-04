@@ -1,6 +1,29 @@
-import Redis from 'ioredis'
+import Redis, { RedisOptions } from 'ioredis'
 
 const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379'
+
+/**
+ * Monta as opções de conexão do ioredis aplicando automaticamente process.env.REDIS_PASSWORD
+ * caso a REDIS_URL não traga senha embutida (evita NOAUTH quando apenas REDIS_PASSWORD é definida).
+ */
+export function buildRedisOptions(extraOptions: RedisOptions = {}, urlStr = redisUrl, envPassword = process.env.REDIS_PASSWORD): RedisOptions {
+  const options: RedisOptions = { ...extraOptions }
+
+  let urlHasPassword = false
+  try {
+    const parsed = new URL(urlStr)
+    urlHasPassword = Boolean(parsed.password)
+  } catch {
+    // Se a URL não for parseável como URL padrão, confia no fallback explícito abaixo
+  }
+
+  const trimmedEnvPassword = envPassword?.trim()
+  if (!urlHasPassword && trimmedEnvPassword) {
+    options.password = trimmedEnvPassword
+  }
+
+  return options
+}
 
 // Global singleton to prevent multiple connections in both dev and production
 declare global {
@@ -10,15 +33,18 @@ declare global {
 
 export function getRedisClient(): Redis {
   if (!global.__redisClient) {
-    global.__redisClient = new Redis(redisUrl, {
-      maxRetriesPerRequest: null,
-      enableReadyCheck: false,
-      lazyConnect: true,
-      retryStrategy(times) {
-        const delay = Math.min(times * 500, 3000)
-        return delay
-      },
-    })
+    global.__redisClient = new Redis(
+      redisUrl,
+      buildRedisOptions({
+        maxRetriesPerRequest: null,
+        enableReadyCheck: false,
+        lazyConnect: true,
+        retryStrategy(times) {
+          const delay = Math.min(times * 500, 3000)
+          return delay
+        },
+      })
+    )
 
     global.__redisClient.on('error', (err) => {
       if (process.env.NODE_ENV === 'development') {
@@ -37,10 +63,13 @@ export function getRedisClient(): Redis {
  * Clientes no modo de inscrição não podem executar outros comandos.
  */
 export function createRedisSubscriber(): Redis {
-  const sub = new Redis(redisUrl, {
-    maxRetriesPerRequest: null,
-    enableReadyCheck: false,
-  })
+  const sub = new Redis(
+    redisUrl,
+    buildRedisOptions({
+      maxRetriesPerRequest: null,
+      enableReadyCheck: false,
+    })
+  )
 
   sub.on('error', (err) => {
     console.warn('[Redis Sub] Warning:', err.message)
