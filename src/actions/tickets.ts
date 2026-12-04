@@ -2309,13 +2309,29 @@ export async function getAttendedTicketsHistory(params: {
     .orderBy(desc(ticketsHistory.finishedAt))
 
   if (params.searchQuery && params.searchQuery.trim()) {
-    const q = params.searchQuery.trim().toLowerCase()
-    return items.filter((item) =>
-      item.formattedTicket.toLowerCase().includes(q) ||
-      (item.customerName && item.customerName.toLowerCase().includes(q)) ||
-      (item.attendantName && item.attendantName.toLowerCase().includes(q)) ||
-      (item.serviceName && item.serviceName.toLowerCase().includes(q))
-    )
+    const normalize = (value?: string | null) =>
+      (value || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+
+    const q = normalize(params.searchQuery.trim())
+    return items.filter((item) => {
+      const meta = (item.metadata as Record<string, unknown> | null) || {}
+      const observation = typeof meta.observation === 'string' ? meta.observation : null
+      const redirectReason = typeof meta.redirectReason === 'string' ? meta.redirectReason : null
+      const cancelReason = typeof meta.cancelReason === 'string' ? meta.cancelReason : null
+
+      return (
+        normalize(item.formattedTicket).includes(q) ||
+        normalize(item.customerName).includes(q) ||
+        normalize(item.attendantName).includes(q) ||
+        normalize(item.serviceName).includes(q) ||
+        normalize(observation).includes(q) ||
+        normalize(redirectReason).includes(q) ||
+        normalize(cancelReason).includes(q)
+      )
+    })
   }
 
   return items

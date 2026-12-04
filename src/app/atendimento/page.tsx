@@ -421,11 +421,14 @@ export default function AtendimentoPage() {
     }
   }, [unit, selectedLocationId, currentUser])
 
-  // Carrega histórico quando a aba de histórico está ativa
+  // Carrega histórico quando a aba de histórico está ativa (com debounce curto na digitação)
   useEffect(() => {
-    if (unit && activeView === 'HISTORY') {
+    if (!unit || activeView !== 'HISTORY') return
+    const delay = historySearch.trim() ? 250 : 0
+    const timer = setTimeout(() => {
       loadHistory(unit.id, historyDate, historySearch)
-    }
+    }, delay)
+    return () => clearTimeout(timer)
   }, [unit, activeView, historyDate, historySearch])
 
   const loadHistory = async (unitId: string, date: string, query: string) => {
@@ -1274,11 +1277,11 @@ export default function AtendimentoPage() {
                 />
               </div>
 
-              <div className="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-700 w-full sm:w-64">
-                <Search className="w-4 h-4 text-slate-400" />
+              <div className="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-700 w-full sm:w-72">
+                <Search className="w-4 h-4 text-slate-400 shrink-0" />
                 <input
                   type="text"
-                  placeholder="Buscar senha, cidadão, atendente..."
+                  placeholder="Buscar senha, cidadão, atendente ou obs..."
                   value={historySearch}
                   onChange={(e) => setHistorySearch(e.target.value)}
                   className="bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none w-full"
