@@ -1,5 +1,6 @@
 node_modules/
 .next/
+coverage/
 *.tsbuildinfo
 tsconfig.tsbuildinfo
 .env.local
