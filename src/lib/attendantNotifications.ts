@@ -7,13 +7,20 @@
  */
 
 export type SoundType = 'chime' | 'bell' | 'soft' | 'urgent'
+export type ToastPosition = 'top-right' | 'top-center' | 'bottom-right' | 'bottom-left'
 
 export interface AttendantNotificationSettings {
   soundEnabled: boolean
   visualEnabled: boolean
+  popupEnabled: boolean
+  desktopEnabled: boolean
   soundType: SoundType
   volume: number // 0.1 a 1.0
+  urgentSoundDistinct: boolean
+  toastDurationSeconds: number // 0 = fixo até fechar; 4, 6, 10, 15
+  toastPosition: ToastPosition
   notifyOnlyEligibleServices: boolean
+  notifyOnlyPriorityOrUrgent: boolean
 }
 
 export interface IssuedTicketNotificationData {
@@ -33,15 +40,22 @@ export interface IssuedTicketNotificationData {
   assignedUserId?: string | null
 }
 
-const STORAGE_KEY = 'atendimento_notification_settings_v2'
+const STORAGE_KEY = 'atendimento_notification_settings_v3'
+const V2_STORAGE_KEY = 'atendimento_notification_settings_v2'
 const OLD_STORAGE_KEY = 'atendimento_notification_settings_v1'
 
-const DEFAULT_SETTINGS: AttendantNotificationSettings = {
+export const DEFAULT_NOTIFICATION_SETTINGS: AttendantNotificationSettings = {
   soundEnabled: true,
   visualEnabled: true,
+  popupEnabled: true,
+  desktopEnabled: true,
   soundType: 'chime',
   volume: 0.7,
+  urgentSoundDistinct: true,
+  toastDurationSeconds: 6,
+  toastPosition: 'top-right',
   notifyOnlyEligibleServices: true,
+  notifyOnlyPriorityOrUrgent: false,
 }
 
 class AttendantNotificationManager {
@@ -49,6 +63,7 @@ class AttendantNotificationManager {
   private isUnlocked = false
   private listenersAttached = false
   private stateChangeListeners: Array<(isReady: boolean) => void> = []
+  private settingsChangeListeners: Array<(settings: AttendantNotificationSettings) => void> = []
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -60,24 +75,33 @@ class AttendantNotificationManager {
    * Obtém as configurações salvas no localStorage ou valores padrão.
    */
   public getSettings(): AttendantNotificationSettings {
-    if (typeof window === 'undefined') return DEFAULT_SETTINGS
+    if (typeof window === 'undefined') return DEFAULT_NOTIFICATION_SETTINGS
     try {
       const stored = localStorage.getItem(STORAGE_KEY)
       if (stored) {
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(stored) }
+        const parsed = JSON.parse(stored)
+        const merged: AttendantNotificationSettings = {
+          ...DEFAULT_NOTIFICATION_SETTINGS,
+          ...parsed,
+        }
+        merged.visualEnabled = merged.popupEnabled || merged.desktopEnabled
+        return merged
       }
 
-      // Migração suave a partir da v1: preserva som e volume, mas ativa isolamento por padrão
-      const oldStored = localStorage.getItem(OLD_STORAGE_KEY)
-      if (oldStored) {
-        const parsedOld = JSON.parse(oldStored)
+      // Migração automática a partir da v2 ou v1
+      const prevStored = localStorage.getItem(V2_STORAGE_KEY) || localStorage.getItem(OLD_STORAGE_KEY)
+      if (prevStored) {
+        const parsedOld = JSON.parse(prevStored)
+        const legacyVisual = parsedOld.visualEnabled ?? true
         const migrated: AttendantNotificationSettings = {
-          ...DEFAULT_SETTINGS,
-          soundEnabled: parsedOld.soundEnabled ?? DEFAULT_SETTINGS.soundEnabled,
-          visualEnabled: parsedOld.visualEnabled ?? DEFAULT_SETTINGS.visualEnabled,
-          soundType: parsedOld.soundType ?? DEFAULT_SETTINGS.soundType,
-          volume: parsedOld.volume ?? DEFAULT_SETTINGS.volume,
-          notifyOnlyEligibleServices: true, // Novo padrão isolado
+          ...DEFAULT_NOTIFICATION_SETTINGS,
+          soundEnabled: parsedOld.soundEnabled ?? DEFAULT_NOTIFICATION_SETTINGS.soundEnabled,
+          visualEnabled: legacyVisual,
+          popupEnabled: legacyVisual,
+          desktopEnabled: legacyVisual,
+          soundType: parsedOld.soundType ?? DEFAULT_NOTIFICATION_SETTINGS.soundType,
+          volume: parsedOld.volume ?? DEFAULT_NOTIFICATION_SETTINGS.volume,
+          notifyOnlyEligibleServices: parsedOld.notifyOnlyEligibleServices ?? true,
         }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
         return migrated
@@ -85,14 +109,24 @@ class AttendantNotificationManager {
     } catch (err) {
       console.warn('[NotificationManager] Erro ao carregar configurações:', err)
     }
-    return DEFAULT_SETTINGS
+    return DEFAULT_NOTIFICATION_SETTINGS
   }
 
   /**
-   * Salva configurações no localStorage.
+   * Salva configurações no localStorage e notifica ouvintes.
    */
   public saveSettings(settings: Partial<AttendantNotificationSettings>): AttendantNotificationSettings {
-    const updated = { ...this.getSettings(), ...settings }
+    const current = this.getSettings()
+    const updated: AttendantNotificationSettings = { ...current, ...settings }
+
+    // Mantém visualEnabled sincronizado para compatibilidade retroativa
+    if (settings.visualEnabled !== undefined && settings.popupEnabled === undefined && settings.desktopEnabled === undefined) {
+      updated.popupEnabled = settings.visualEnabled
+      updated.desktopEnabled = settings.visualEnabled
+    } else {
+      updated.visualEnabled = updated.popupEnabled || updated.desktopEnabled
+    }
+
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
@@ -100,7 +134,38 @@ class AttendantNotificationManager {
         console.warn('[NotificationManager] Erro ao salvar configurações:', err)
       }
     }
+    this.notifySettingsChange(updated)
     return updated
+  }
+
+  /**
+   * Restaura todas as configurações de alerta para os padrões de fábrica.
+   */
+  public resetSettings(): AttendantNotificationSettings {
+    const defaults = { ...DEFAULT_NOTIFICATION_SETTINGS }
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults))
+      } catch (err) {
+        console.warn('[NotificationManager] Erro ao restaurar configurações:', err)
+      }
+    }
+    this.notifySettingsChange(defaults)
+    return defaults
+  }
+
+  /**
+   * Registra um listener para alterações nas configurações de alerta.
+   */
+  public onSettingsChange(listener: (settings: AttendantNotificationSettings) => void): () => void {
+    this.settingsChangeListeners.push(listener)
+    return () => {
+      this.settingsChangeListeners = this.settingsChangeListeners.filter((l) => l !== listener)
+    }
+  }
+
+  private notifySettingsChange(settings: AttendantNotificationSettings) {
+    this.settingsChangeListeners.forEach((l) => l(settings))
   }
 
   /**
@@ -331,7 +396,7 @@ class AttendantNotificationManager {
     if (typeof window === 'undefined' || !('Notification' in window)) return
 
     const settings = this.getSettings()
-    if (!settings.visualEnabled) return
+    if (!settings.desktopEnabled) return
 
     if (Notification.permission === 'granted') {
       try {
@@ -342,7 +407,7 @@ class AttendantNotificationManager {
 
         const notification = new Notification(title, {
           body,
-          icon: '/favicon.ico',
+          icon: '/favicon.png',
           tag: `ticket-${ticket.ticketId}`,
           silent: true, // Já tocamos o som customizado Web Audio
         })
@@ -352,7 +417,9 @@ class AttendantNotificationManager {
           notification.close()
         }
 
-        setTimeout(() => notification.close(), 6000)
+        if (settings.toastDurationSeconds > 0) {
+          setTimeout(() => notification.close(), settings.toastDurationSeconds * 1000)
+        }
       } catch (err) {
         console.warn('[NotificationManager] Falha ao exibir notificação desktop:', err)
       }
