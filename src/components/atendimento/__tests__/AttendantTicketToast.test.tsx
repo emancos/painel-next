@@ -67,4 +67,31 @@ describe('AttendantTicketToast', () => {
     vi.advanceTimersByTime(3000)
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
+
+  it('mantém o popup fixo quando durationMs=0 e aplica classe de posição configurada', () => {
+    vi.useFakeTimers()
+    const onDismiss = vi.fn()
+
+    const { container } = render(
+      <AttendantTicketToast
+        ticket={{
+          ticketId: 't-3',
+          formattedTicket: 'U005',
+          serviceId: 's-1',
+          serviceName: 'Urgência',
+          priorityId: 3,
+          priorityName: 'Urgência',
+        }}
+        onDismiss={onDismiss}
+        durationMs={0}
+        position="bottom-left"
+      />
+    )
+
+    expect(screen.getByText('Fixo')).toBeInTheDocument()
+    expect(container.firstChild).toHaveClass('bottom-5', 'left-5')
+
+    vi.advanceTimersByTime(60000)
+    expect(onDismiss).not.toHaveBeenCalled()
+  })
 })
