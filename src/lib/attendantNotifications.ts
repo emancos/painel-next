@@ -392,11 +392,11 @@ class AttendantNotificationManager {
    * Dispara notificação nativa da área de trabalho (Desktop Notification)
    * Integrada ao Windows Action Center e ao Notification Daemon do Linux.
    */
-  public async showDesktopNotification(ticket: IssuedTicketNotificationData): Promise<void> {
-    if (typeof window === 'undefined' || !('Notification' in window)) return
+  public async showDesktopNotification(ticket: IssuedTicketNotificationData): Promise<boolean> {
+    if (typeof window === 'undefined' || !('Notification' in window)) return false
 
     const settings = this.getSettings()
-    if (!settings.desktopEnabled) return
+    if (!settings.desktopEnabled) return false
 
     if (Notification.permission === 'granted') {
       try {
@@ -404,11 +404,13 @@ class AttendantNotificationManager {
         const body = `${ticket.serviceName} • ${ticket.priorityName}${
           ticket.customerName ? ` (${ticket.customerName})` : ''
         }`
+        const iconUrl = new URL('/favicon.png', window.location.origin).href
 
         const notification = new Notification(title, {
           body,
-          icon: '/favicon.png',
+          icon: iconUrl,
           tag: `ticket-${ticket.ticketId}`,
+          requireInteraction: settings.toastDurationSeconds === 0,
           silent: true, // Já tocamos o som customizado Web Audio
         })
 
@@ -420,10 +422,14 @@ class AttendantNotificationManager {
         if (settings.toastDurationSeconds > 0) {
           setTimeout(() => notification.close(), settings.toastDurationSeconds * 1000)
         }
+        return true
       } catch (err) {
         console.warn('[NotificationManager] Falha ao exibir notificação desktop:', err)
+        return false
       }
     }
+
+    return false
   }
 
   /**

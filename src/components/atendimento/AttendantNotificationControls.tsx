@@ -96,8 +96,13 @@ export function AttendantNotificationControls({ eligibleServicesCount = 0, onTes
     updateSetting({ popupEnabled: !settings.popupEnabled })
   }
 
-  const handleToggleDesktop = () => {
-    updateSetting({ desktopEnabled: !settings.desktopEnabled })
+  const handleToggleDesktop = async () => {
+    const next = !settings.desktopEnabled
+    updateSetting({ desktopEnabled: next })
+    if (next && desktopPermission === 'default') {
+      const res = await attendantNotificationManager.requestNotificationPermission()
+      setDesktopPermission(res)
+    }
   }
 
   const handleToggleFilterServices = () => {
@@ -129,13 +134,32 @@ export function AttendantNotificationControls({ eligibleServicesCount = 0, onTes
     updateSetting({ toastPosition })
   }
 
-  const handleTestAlert = () => {
+  const handleTestAlert = async () => {
     setJustTested(true)
     if (settings.soundEnabled) {
       attendantNotificationManager.playTestSound(settings.soundType, settings.volume)
     }
     if (settings.popupEnabled && onTestPopup) {
       onTestPopup()
+    }
+    if (settings.desktopEnabled) {
+      let currentPerm = attendantNotificationManager.getNotificationPermission()
+      if (currentPerm === 'default') {
+        currentPerm = await attendantNotificationManager.requestNotificationPermission()
+      }
+      setDesktopPermission(currentPerm)
+      if (currentPerm === 'granted') {
+        await attendantNotificationManager.showDesktopNotification({
+          ticketId: `test-${Date.now()}`,
+          formattedTicket: 'P001',
+          serviceId: 'test-service',
+          serviceName: 'Atendimento Geral (Teste)',
+          priorityId: 2,
+          priorityName: 'Prioritário',
+          priorityColor: '#F59E0B',
+          customerName: 'Exemplo de Alerta',
+        })
+      }
     }
     setTimeout(() => setJustTested(false), 1200)
   }
