@@ -40,9 +40,13 @@ describe('AttendantNotificationControls', () => {
     expect(attendantNotificationManager.getSettings().toastDurationSeconds).toBe(0)
     expect(attendantNotificationManager.getSettings().toastPosition).toBe('bottom-right')
 
-    // Dispara teste (som + popup)
+    // Dispara teste (som + popup + notificação desktop quando permitida)
+    const desktopSpy = vi.spyOn(attendantNotificationManager, 'showDesktopNotification').mockResolvedValue(true)
+    vi.spyOn(attendantNotificationManager, 'getNotificationPermission').mockReturnValue('granted')
+
     fireEvent.click(screen.getByRole('button', { name: /Testar/i }))
     expect(onTestPopup).toHaveBeenCalledTimes(1)
+    expect(desktopSpy).toHaveBeenCalledTimes(1)
 
     // Restaura padrões
     fireEvent.click(screen.getByRole('button', { name: /Restaurar padrões/i }))
