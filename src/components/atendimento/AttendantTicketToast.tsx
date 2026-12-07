@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { Ticket, X, Megaphone, User, Clock, ChevronRight } from 'lucide-react'
-import { IssuedTicketNotificationData } from '@/lib/attendantNotifications'
+import { X, Megaphone, User, Clock } from 'lucide-react'
+import { IssuedTicketNotificationData, ToastPosition } from '@/lib/attendantNotifications'
 import { getStandardPriorityHex } from '@/lib/priorityColors'
 
 interface Props {
@@ -10,10 +10,19 @@ interface Props {
   onDismiss: () => void
   onCallNow?: (ticket: IssuedTicketNotificationData) => void
   canCallNow?: boolean
+  /** Duração em milissegundos. Use 0 para modo fixo (permanece na tela até ser fechado). */
   durationMs?: number
+  position?: ToastPosition
 }
 
-const DEFAULT_DURATION_MS = 6500
+const DEFAULT_DURATION_MS = 6000
+
+const POSITION_CLASSES: Record<ToastPosition, string> = {
+  'top-right': 'top-5 right-5',
+  'top-center': 'top-5 left-1/2 -translate-x-1/2',
+  'bottom-right': 'bottom-5 right-5',
+  'bottom-left': 'bottom-5 left-5',
+}
 
 export function AttendantTicketToast({
   ticket,
@@ -21,12 +30,14 @@ export function AttendantTicketToast({
   onCallNow,
   canCallNow = false,
   durationMs = DEFAULT_DURATION_MS,
+  position = 'top-right',
 }: Props) {
   const onDismissRef = useRef(onDismiss)
   onDismissRef.current = onDismiss
 
   useEffect(() => {
     if (!ticket?.ticketId) return
+    if (durationMs <= 0) return // Modo fixo: permanece visível até ser fechado manualmente
 
     const timer = setTimeout(() => {
       onDismissRef.current()
@@ -37,8 +48,10 @@ export function AttendantTicketToast({
 
   if (!ticket) return null
 
+  const positionClass = POSITION_CLASSES[position] || POSITION_CLASSES['top-right']
+
   return (
-    <div className="fixed top-5 right-5 z-[110] max-w-sm w-full animate-scale-in drop-shadow-2xl">
+    <div className={`fixed ${positionClass} z-[110] max-w-sm w-[calc(100%-2.5rem)] sm:w-full animate-scale-in drop-shadow-2xl`}>
       <style>{`
         @keyframes shrinkToastBar {
           from { width: 100%; }
@@ -46,14 +59,16 @@ export function AttendantTicketToast({
         }
       `}</style>
       <div className="rounded-3xl bg-white/95 dark:bg-[#0f172a]/95 backdrop-blur-md border-2 border-cyan-500/50 p-4 shadow-2xl text-slate-900 dark:text-slate-100 overflow-hidden relative">
-        {/* Barra de Progresso do Auto-Dismiss (GPU accelerated, suave e contínua) */}
-        <div
-          key={ticket.ticketId}
-          className="absolute bottom-0 left-0 h-1 bg-gradient-to-r from-cyan-500 via-sky-400 to-blue-600"
-          style={{
-            animation: `shrinkToastBar ${durationMs}ms linear forwards`,
-          }}
-        />
+        {/* Barra de Progresso do Auto-Dismiss (oculta no modo fixo) */}
+        {durationMs > 0 && (
+          <div
+            key={`${ticket.ticketId}-${durationMs}`}
+            className="absolute bottom-0 left-0 h-1 bg-gradient-to-r from-cyan-500 via-sky-400 to-blue-600"
+            style={{
+              animation: `shrinkToastBar ${durationMs}ms linear forwards`,
+            }}
+          />
+        )}
 
         {/* Topo do Toast */}
         <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200 dark:border-slate-800/80">
@@ -66,7 +81,7 @@ export function AttendantTicketToast({
 
           <div className="flex items-center space-x-1">
             <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
-              <Clock className="w-3 h-3" /> Agora
+              <Clock className="w-3 h-3" /> {durationMs <= 0 ? 'Fixo' : 'Agora'}
             </span>
             <button
               type="button"

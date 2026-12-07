@@ -56,6 +56,8 @@ import { AttendantTicketToast } from '@/components/atendimento/AttendantTicketTo
 import { NavbarShortcuts } from '@/components/NavbarShortcuts'
 import {
   attendantNotificationManager,
+  AttendantNotificationSettings,
+  DEFAULT_NOTIFICATION_SETTINGS,
   IssuedTicketNotificationData,
 } from '@/lib/attendantNotifications'
 
@@ -234,7 +236,17 @@ export default function AtendimentoPage() {
 
   // Notificações de Novas Senhas Emitidas (Visual + Sonora)
   const [incomingToastTicket, setIncomingToastTicket] = useState<IssuedTicketNotificationData | null>(null)
+  const [notificationSettings, setNotificationSettings] = useState<AttendantNotificationSettings>(
+    DEFAULT_NOTIFICATION_SETTINGS
+  )
   const knownTicketsRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    setNotificationSettings(attendantNotificationManager.getSettings())
+    return attendantNotificationManager.onSettingsChange((updated) => {
+      setNotificationSettings(updated)
+    })
+  }, [])
   const processedTicketNotificationsRef = useRef<Set<string>>(new Set())
   const isInitialQueueLoadedRef = useRef(false)
 
@@ -294,15 +306,24 @@ export default function AtendimentoPage() {
       }
     }
 
-    // 3. Toca o alerta sonoro sintetizado Web Audio (cross-platform Windows & Linux)
-    if (settings.soundEnabled) {
-      const isSpecial = getPriorityTier(ticketData.priorityName, undefined, ticketData.priorityColor) === 'urgent'
-      attendantNotificationManager.playTicketSound(isSpecial ? 'urgent' : settings.soundType)
+    // 2.5 Filtro opcional: notificar apenas senhas prioritárias ou urgentes
+    const priorityTier = getPriorityTier(ticketData.priorityName, undefined, ticketData.priorityColor)
+    if (settings.notifyOnlyPriorityOrUrgent && priorityTier === 'normal') {
+      return
     }
 
-    // 4. Dispara notificação nativa da área de trabalho (Windows Action Center / Linux desktop)
-    if (settings.visualEnabled) {
+    // 3. Toca o alerta sonoro sintetizado Web Audio (cross-platform Windows & Linux)
+    if (settings.soundEnabled) {
+      const isUrgent = priorityTier === 'urgent'
+      const chosenSound = isUrgent && settings.urgentSoundDistinct ? 'urgent' : settings.soundType
+      attendantNotificationManager.playTicketSound(chosenSound)
+    }
+
+    // 4. Dispara notificação nativa do SO (se habilitada) e Popup Toast na tela (se habilitado)
+    if (settings.desktopEnabled) {
       attendantNotificationManager.showDesktopNotification(ticketData)
+    }
+    if (settings.popupEnabled) {
       setIncomingToastTicket(ticketData)
     }
   }
@@ -674,7 +695,7 @@ export default function AtendimentoPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#090D16] text-slate-100 flex flex-col p-4 sm:p-6 md:p-8 justify-between admin-page-container transition-colors duration-200 relative overflow-hidden">
+    <div className="min-h-screen bg-[#090D16] text-slate-100 flex flex-col p-4 sm:p-6 md:p-8 justify-between admin-page-container transition-colors duration-200 relative overflow-x-hidden">
       {/* Luzes de Fundo Ambientais */}
       <div className="mesh-orb-cyan -top-24 -left-24 w-96 h-96 opacity-40 dark:opacity-30 pointer-events-none" />
       <div className="mesh-orb-emerald top-1/2 -right-24 w-[450px] h-[450px] opacity-35 dark:opacity-20 pointer-events-none" />
@@ -684,8 +705,10 @@ export default function AtendimentoPage() {
       <AttendantTicketToast
         ticket={incomingToastTicket}
         onDismiss={handleDismissToast}
-        canCallNow={!currentTicket}
+        canCallNow={!currentTicket && !incomingToastTicket?.ticketId.startsWith('test-')}
         onCallNow={handleToastCallNow}
+        durationMs={notificationSettings.toastDurationSeconds * 1000}
+        position={notificationSettings.toastPosition}
       />
 
       {/* Topo do Módulo do Atendente */}
@@ -717,7 +740,21 @@ export default function AtendimentoPage() {
           <NavbarShortcuts user={currentUser} unitId={unit?.id} />
 
           {/* Notificações Sonoras e Visuais para Novas Senhas */}
-          <AttendantNotificationControls eligibleServicesCount={eligibleServices.length} />
+          <AttendantNotificationControls
+            eligibleServicesCount={eligibleServices.length}
+            onTestPopup={() =>
+              setIncomingToastTicket({
+                ticketId: `test-${Date.now()}`,
+                formattedTicket: 'P001',
+                serviceId: eligibleServices[0]?.id || 'test-service',
+                serviceName: eligibleServices[0]?.name || 'Atendimento Geral (Teste)',
+                priorityId: 2,
+                priorityName: 'Prioritário',
+                priorityColor: '#F59E0B',
+                customerName: 'Exemplo de Alerta',
+              })
+            }
+          />
 
           {/* Alternador de Tema Claro / Escuro */}
           <AdminThemeToggle />
